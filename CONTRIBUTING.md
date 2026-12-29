@@ -8,9 +8,20 @@ Nobody is on call for it.
 ## Running the tests
 
 ```sh
-python3 -m pip install pytest
+python3 -m pip install -r requirements.txt pytest
 python3 -m pytest
 ```
+
+To include the optional MCP integration test, install its dependencies in
+the same environment before running the suite.
+
+```sh
+python3 -m pip install -r requirements-mcp.txt
+python3 -m pytest tests/test_library.py
+```
+
+The MCP test starts a local server over standard input and output and uses a
+temporary catalog. It skips when the SDK is absent.
 
 The suite runs offline against a fake AO3, a fake BookOrbit and a stand-in
 ssh: it makes no network requests and needs no credentials. The send and backup
@@ -50,6 +61,10 @@ Please run the whole suite before opening a pull request.
   the server: rsync runs with `-rt`, never `-a` or `--delete`.
 
 ## Being kind to AO3
+
+Keep [library queries](docs/LIBRARY.md) offline. Only the explicit `index`
+command reads EPUBs. Agent tools read the saved catalog and never fetch
+missing data or start a pipeline command.
 
 This project fetches one page at a time, with a delay between requests, and
 backs off when AO3 says to. Please do not send a change that raises the request

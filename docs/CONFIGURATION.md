@@ -1,8 +1,8 @@
 # Configuration
 
-Everything this project reads from outside its own code: the `.env` file, the
-environment, the legacy ini file, the SSH alias used to copy files, and the
-directory where logs, caches and backups live.
+This guide covers pipeline credentials, server paths, SSH and local data.
+The [offline catalog](LIBRARY.md) works without `.env`, `searches.toml` or
+a server. Choose the EPUB folder when you run `library.py index`.
 
 1. [.env](#env)
 2. [The server](#the-server)
@@ -164,6 +164,7 @@ refreshes its own local snapshot immediately. Two rules hold everywhere:
 | `download_fics.py` | Takes each question's default, logs it, and starts, so a run meant to last days never blocks. `--yes` does the same at a terminal. The defaults never download a finished work you already own. |
 | `send_to_server.py`, `backup_server.py` | Refuse to start and say why. They take no flags, so their questions are the only way to say yes, and a yes to changing the server is never assumed. |
 | `start_here.py` | Lists what the project does and exits. |
+| `library.py` | `index` builds the local snapshot. Queries print JSON. `serve` waits for an MCP client on standard input and output. |
 | The retired backfill | Keeps its `--approve-…` flags, which stay authoritative; `--yes` answers its questions in advance, and `--dry-run` needs nothing. |
 
 ---

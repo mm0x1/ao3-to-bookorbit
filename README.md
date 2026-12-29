@@ -36,8 +36,8 @@ make no requests to AO3 or BookOrbit.
 | 4 | Scan | BookOrbit's folder watch | — | automatic |
 | 5 | Back up | `backup_server.py` | the server → `BACKUP_DIR` on this PC | at a terminal |
 
-No command needs a flag in everyday use. Each prints the values it is using and
-its plan, and asks yes or no at the start — never once per book. Settings come
+The four pipeline commands need no flags in everyday use. At a terminal, each
+prints its plan and asks before starting, never once per book. Settings come
 from `.env`, which only you edit: a missing one stops the run with the exact
 line to add, and nothing is guessed. Nothing is ever deleted, locally or on the
 server; you empty `downloaded/` yourself.
@@ -95,13 +95,34 @@ asked anything: each question takes its default and the run starts.
 
 ## Quickstart
 
-**Python 3** (developed and tested on 3.14) with `requests`, and `rsync` and
-`ssh` for the server commands:
+Use **Python 3.11 or newer**. The server commands also need `rsync` and `ssh`.
 
 ```sh
 git clone https://github.com/mm0x1/ao3-to-bookorbit.git && cd ao3-to-bookorbit
-python3 -m venv venv && source venv/bin/activate   # optional
-pip install -r requirements.txt
+python3 -m venv .venv && source .venv/bin/activate
+python3 -m pip install -r requirements.txt
+```
+
+### Search existing EPUBs offline
+
+If you already have EPUBs enriched by ao3Archiver, you can skip the account
+and server setup. Replace the example path with your local EPUB folder.
+
+```sh
+python3 library.py index "/path/to/your/epubs"
+python3 library.py audit
+python3 library.py search --status complete --sort gems --limit 5
+```
+
+These commands return JSON. For an AI assistant, follow the
+[read-only MCP setup](docs/LIBRARY.md#optional-mcp-setup). The assistant
+can search the snapshot without access to your AO3 account.
+
+### Harvest, download and send
+
+For the online pipeline, create the settings files on first setup.
+
+```sh
 cp .env.example .env        # then fill it in: see docs/CONFIGURATION.md
 cp searches.example.toml searches.toml   # then list your AO3 searches: see docs/HARVESTING.md
 ```
@@ -194,6 +215,8 @@ ao3archiver/
   server_backup.py          the backup
   server.py                 server settings from .env, and the ssh and rsync commands
   bookorbit.py              what BookOrbit holds, and publishing the numbers to it
+  catalog.py                local SQLite snapshot, ranking, audits and queue comparison
+  library_cli.py            JSON commands and the read-only MCP server
   metadata.py               AO3 page statistics and EPUB metadata
   metrics.py                local Words and Gunning Fog
   credentials.py            AO3 credentials from .env or the environment
@@ -227,9 +250,11 @@ backfill tests do the same with `calibre-debug` and `calibredb`.
 
 ## Being kind to AO3
 
-One page at a time, with a delay between requests (10 seconds by default, never
-below 5), `Retry-After` always honoured, and a long back-off when AO3 says it is
-struggling. Please keep it that way.
+The offline catalog and MCP tools send no requests to AO3. For live work,
+harvesting and downloading share a lock and fetch one page at a time. The
+default delay is 30 seconds for harvesting and 10 seconds for downloading.
+Both enforce a five-second minimum, honor `Retry-After` and back off when AO3
+is struggling. Please keep it that way.
 
 ## Licence
 

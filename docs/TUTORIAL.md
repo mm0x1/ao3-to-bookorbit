@@ -1,9 +1,8 @@
 # Tutorial: from an AO3 search to your library server
 
-The whole pipeline, end to end, once. Every step links to the reference guide
-that holds its details. Nothing here needs the step before it to have gone
-perfectly: each command can be rerun, and each one shows what it is about to do
-and asks before it does it.
+This walkthrough takes you from a saved AO3 search to a backed-up library.
+If you already have enriched EPUBs, you can go straight to
+[searching a local library](LIBRARY.md) without setting up credentials.
 
 1. [Before you start](#before-you-start)
 2. [Harvest links](#1-harvest-links)
@@ -17,8 +16,8 @@ and asks before it does it.
 
 ```sh
 git clone https://github.com/mm0x1/ao3-to-bookorbit.git && cd ao3-to-bookorbit
-python3 -m venv venv && source venv/bin/activate   # optional
-pip install -r requirements.txt
+python3 -m venv .venv && source .venv/bin/activate
+python3 -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
@@ -105,6 +104,21 @@ Ctrl-C (or `kill`) stops at the next safe point, prints a summary, and leaves
 the run resumable: run the same command again. `--dry-run` shows the plan and
 stops. [docs/DOWNLOADING.md](DOWNLOADING.md) covers every option and what
 happens when AO3 has a bad day.
+
+### Optional offline search
+
+Once a download finishes, try finding three short, completed works in the
+batch. This step works without a server and leaves the EPUBs alone.
+
+```sh
+python3 library.py index downloaded/
+python3 library.py search --status complete --sort shortest --limit 3
+```
+
+The index covers only the folder you chose. For a larger collection, run
+`index` again with the local folder of EPUBs from your backup. Each successful
+run replaces the snapshot. See the [library guide](LIBRARY.md) for filters,
+queue previews and the optional AI assistant connection.
 
 ## 3. Send to the server
 
