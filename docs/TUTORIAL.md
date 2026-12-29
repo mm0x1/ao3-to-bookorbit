@@ -88,9 +88,10 @@ at most three questions, all before the first request to AO3:
 - *Start this download now?*
 
 For each work it fetches, the script reads the AO3 work page, skips and records
-anything AO3 reports as deleted or unrevealed, downloads the EPUB from the
-page's own Download link, calculates local Words and Gunning Fog from the file,
-then writes everything into the EPUB and reads it back.
+anything AO3 reports as deleted or unrevealed, and gets the EPUB or
+[converts the HTML download](DOWNLOADING.md#html-downloads) locally. It
+calculates local Words and Gunning Fog from the file, writes everything into
+the EPUB and reads it back.
 
 A run of tens of thousands of works takes days. Start it in the background and
 follow the log; off a terminal every question takes its default:

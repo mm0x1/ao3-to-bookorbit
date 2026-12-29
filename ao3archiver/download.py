@@ -1,7 +1,7 @@
 """Download AO3 works and bake their metadata into each EPUB.
 
 Given a directory of link files (as written by ``harvest_links.py``), this
-fetches each work page, downloads the EPUB it links to, calculates the local
+fetches each work page, gets an EPUB from the Download menu, calculates the local
 Words/Gfog metrics from the file, and writes everything into the EPUB: an
 ``ao3`` identifier, a visible statistics block, portable ``ao3:*`` metadata,
 and Calibre ``calibre:user_metadata`` values. ``send_to_server.py`` reads the
@@ -33,6 +33,7 @@ import re
 import tempfile
 import time
 from typing import Literal
+from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -43,7 +44,7 @@ from ao3archiver.ao3_client import (
     AO3DownloadClient,
     Cooldown,
     FetchedWorkPage,
-    find_epub_download_url,
+    find_download_url,
     MINIMUM_DELAY_SECONDS,
     run_work_queue,
     WorkOutcome,
@@ -58,6 +59,7 @@ from ao3archiver.bookorbit import (
 from ao3archiver.calibre_library import ALL_COLUMNS, running_programs
 from ao3archiver.common import ArchiverError, REPO_ROOT, STATE_DIR
 from ao3archiver.credentials import AO3Credentials, load_run_credentials
+from ao3archiver.html_export import html_to_epub
 from ao3archiver.metadata import (
     AO3Metadata,
     canonical_work_url,
@@ -520,8 +522,15 @@ class WorkProcessor:
             return WorkOutcome("unchanged", f"still {metadata.chapters} chapters on AO3")
         if item.action in ("download", "update"):
             self.stage = "download"
-            url = find_epub_download_url(page.html or "", work_id)
-            save_epub_atomically(self.client.download_epub(url, work_id), item.epub_path)
+            url = find_download_url(page.html or "", work_id)
+            if urlsplit(url).path.casefold().endswith(".html"):
+                content = self.client.download_html(url, work_id)
+                self.stage = "convert"
+                LOGGER.info(f"work {work_id}: converting AO3 HTML to EPUB")
+                content = html_to_epub(content, metadata)
+            else:
+                content = self.client.download_epub(url, work_id)
+            save_epub_atomically(content, item.epub_path)
 
         self.stage = "enrich"
         metadata = with_local_metrics(metadata, item.epub_path)
@@ -814,7 +823,7 @@ def build_parser() -> argparse.ArgumentParser:
              f"minimum: {MINIMUM_DELAY_SECONDS:g})",
     )
     parser.add_argument("--limit", type=int, default=None, help="process at most this many works")
-    parser.add_argument("--dry-run", action="store_true", help="show the plan without making requests")
+    parser.add_argument("--dry-run", action="store_true", help="show the plan without making AO3 requests (may query BookOrbit)")
     parser.add_argument(
         "--metadata-only",
         action="store_true",

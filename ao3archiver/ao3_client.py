@@ -1,7 +1,7 @@
 """Everything that talks to archiveofourown.org.
 
 Login, the request policy (pacing, redirects, Cloudflare, rate limits, transient
-retries), work-page classification, EPUB downloads, the one-run-per-account
+retries), work-page classification, work downloads, the one-run-per-account
 lock, and the unattended work queue. Both the backfill and the downloader use
 this module; neither talks to AO3 any other way.
 """
@@ -16,7 +16,6 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import fcntl
 import hashlib
-import html as html_lib
 from html.parser import HTMLParser
 import logging
 import math
@@ -1319,7 +1318,7 @@ class _PageCapturingFetcher(AO3Fetcher):
 
     ``fetch`` returns immediately after the response it classified, so the kept
     response is always the page behind the returned record. The HTML carries
-    the published date and the EPUB link, which the cached record does not.
+    the published date and the download links, which the cached record does not.
     """
 
     last_response: requests.Response | None = None
@@ -1336,30 +1335,47 @@ class FetchedWorkPage:
     html: str | None
 
 
-EPUB_LINK_PATTERN = r'href=["\']((?:https://[a-z.]*archiveofourown\.org)?/downloads/{work_id}/[^"\'#]*?\.epub(?:\?[^"\'#]*)?)["\']'
+class _DownloadMenu(HTMLParser):
+    """Only trust the work's menu. Authors can link to old downloads in their notes."""
+
+    def __init__(self, work_id: str) -> None:
+        super().__init__()
+        self.path = re.compile(rf"/downloads/{re.escape(work_id)}/[^/]+\.(epub|html)", re.IGNORECASE)
+        self.links: dict[str, str] = {}
+        self.depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "li" and (self.depth or "download" in (dict(attrs).get("class") or "").split()):
+            self.depth += 1
+        if tag == "a" and self.depth:
+            url = urllib.parse.urljoin(AO3_BASE_URL, dict(attrs).get("href") or "")
+            if _is_ao3_url(url, DOWNLOAD_HOSTS):
+                match = self.path.fullmatch(urllib.parse.urlsplit(url).path)
+                if match:
+                    self.links.setdefault(match[1].casefold(), url)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "li" and self.depth:
+            self.depth -= 1
 
 
-def find_epub_download_url(page_html: str, work_id: str) -> str:
-    """Return the EPUB link from the work page's Download menu.
+def find_download_url(page_html: str, work_id: str) -> str:
+    """Prefer native EPUB, then AO3's HTML export, retaining the updated_at cache key."""
 
-    Following the page's own link, as ao3downloader does, keeps the
-    ``updated_at`` cache-buster AO3 adds so the latest version is fetched. The
-    constructed fallback uses AO3's ``/downloads/<id>/<name>.epub`` route.
-    """
-
-    pattern = re.compile(EPUB_LINK_PATTERN.format(work_id=re.escape(work_id)), re.IGNORECASE)
-    match = pattern.search(page_html)
-    if match is not None:
-        href = html_lib.unescape(match.group(1))
-        url = href if href.startswith("https://") else AO3_BASE_URL + href
-        if _is_ao3_url(url, DOWNLOAD_HOSTS):
-            return url
-    LOGGER.warning(f"work {work_id}: no EPUB link on the work page; using AO3's download route")
+    menu = _DownloadMenu(work_id)
+    menu.feed(page_html)
+    menu.close()
+    links = menu.links
+    if "epub" in links:
+        return links["epub"]
+    if "html" in links:
+        return links["html"]
+    LOGGER.warning(f"work {work_id}: no EPUB or HTML link on the work page; using AO3's download route")
     return f"{AO3_BASE_URL}/downloads/{work_id}/{work_id}.epub"
 
 
 class AO3DownloadClient:
-    """One signed-in AO3 session that fetches work pages and EPUBs politely."""
+    """One signed-in AO3 session that fetches work pages and downloads politely."""
 
     def __init__(
         self,
@@ -1448,6 +1464,13 @@ class AO3DownloadClient:
             )
         return response.content
 
+    def download_html(self, url: str, work_id: str) -> bytes:
+        """Fetch the full HTML export. The converter checks its identity and completeness."""
+
+        return self._get_politely(
+            url, f"HTML for work {work_id}", allowed_hosts=DOWNLOAD_HOSTS, html_export=True
+        ).content
+
     def fetch_listing_page(self, url: str) -> str:
         """Fetch one page of an AO3 listing (a tag's works, a search, bookmarks) as HTML.
 
@@ -1477,6 +1500,7 @@ class AO3DownloadClient:
         subject: str,
         *,
         allowed_hosts: frozenset[str],
+        html_export: bool = False,
     ) -> requests.Response:
         """GET ``url`` until AO3 answers 200, under the request policy; the caller judges the body.
 
@@ -1484,6 +1508,8 @@ class AO3DownloadClient:
         transient 5xx and rate limits, signing in again once if AO3 asks.
         """
 
+        if not _is_ao3_url(url, allowed_hosts):
+            raise NetworkStopError(f"refusing to fetch the {subject} outside archiveofourown.org")
         transient_attempts = 0
         cloudflare_count = 0
         rate_limit_count = 0
@@ -1531,10 +1557,13 @@ class AO3DownloadClient:
                 )
                 continue
 
-            # Only an HTML response can be a login page. EPUB bytes are story
-            # text, and a story may well contain the words "please log in".
+            # An exported story can quote a login prompt. Keep the redirect
+            # and HTTP checks, but don't treat its prose as a login page.
+            is_export = html_export and status == 200 and re.search(
+                rb"""<div\s+id=["']preface["']""", response.content, re.IGNORECASE
+            )
             if _is_login_redirect(response) or status in (401, 403) or (
-                is_html and _is_authentication_response(response)
+                is_html and not is_export and _is_authentication_response(response)
             ):
                 if retry_after is not None:
                     self._wait(retry_after, exact=True, reason=f"{subject}: authentication required")

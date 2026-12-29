@@ -11,6 +11,11 @@ past AO3's Cloudflare protection. The files still carry Calibre's column values,
 so a book dropped into Calibre arrives with its columns filled in; the pipeline
 itself now ends on a [BookOrbit](https://github.com/bookorbit/bookorbit) server.
 
+When AO3 offers only HTML, the downloader converts the full export to a
+chaptered EPUB locally. No extra software or flags are needed. Both download
+formats carry AO3 tags into BookOrbit. See [HTML downloads](docs/DOWNLOADING.md#html-downloads)
+and [sampling several fandoms](docs/HARVESTING.md#sampling-several-fandoms).
+
 Downloads are built to be left alone: a run of tens of thousands of works takes
 days, so a failed work is recorded and skipped, an AO3-wide problem pauses the
 run instead of ending it, and rerunning the same command resumes from what is
@@ -172,9 +177,10 @@ retired/
   calibre_backfill.py       entry point: the retired one-time Calibre backfill
 ao3archiver/
   ao3_client.py             everything that talks to AO3: login, request policy,
-                            page classification, EPUB downloads, run lock, work queue
+                            page classification, work downloads, run lock, work queue
   harvest.py                the harvest: searches.toml, listing pages, what counts as new
   download.py               the download workflow
+  html_export.py            AO3 HTML export to EPUB conversion
   send.py                   the send: placing each file, rsync, then BookOrbit's fields
   server_backup.py          the backup
   server.py                 server settings from .env, and the ssh and rsync commands

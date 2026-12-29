@@ -1192,9 +1192,20 @@ class LoginDiagnosticsTest(unittest.TestCase):
         self.assertEqual(len(set(messages)), len(messages), "each cause needs its own message")
 
 
-class FindEpubDownloadUrlTest(unittest.TestCase):
+class FindDownloadUrlTest(unittest.TestCase):
+    def test_only_links_in_the_menu_for_this_work_and_host_count(self):
+        page = work_page("111", epub_href="/downloads/111/Example.html").replace(
+            ">EPUB<", ">HTML<"
+        ).replace(
+            "</li></ul></li>", '</li><li><a href="https://evil.example/downloads/111/Bad.epub">EPUB</a>'
+            '</li><li><a href="/downloads/222/Other.epub">EPUB</a></li></ul></li>'
+        ).replace("</body>", '<a href="/downloads/111/Old.epub">Old version</a></body>')
+
+        self.assertEqual(ao3_client.find_download_url(page, "111"),
+                         "https://archiveofourown.org/downloads/111/Example.html")
+
     def test_the_page_link_is_used_with_its_cache_buster_unescaped(self):
-        url = ao3_client.find_epub_download_url(work_page("111"), "111")
+        url = ao3_client.find_download_url(work_page("111"), "111")
 
         self.assertEqual(
             url, "https://archiveofourown.org/downloads/111/Example.epub?updated_at=1700000000&view=full"
@@ -1204,7 +1215,7 @@ class FindEpubDownloadUrlTest(unittest.TestCase):
         page = work_page("111", epub_href="https://download.archiveofourown.org/downloads/111/Example.epub")
 
         self.assertEqual(
-            ao3_client.find_epub_download_url(page, "111"),
+            ao3_client.find_download_url(page, "111"),
             "https://download.archiveofourown.org/downloads/111/Example.epub",
         )
 
@@ -1212,7 +1223,7 @@ class FindEpubDownloadUrlTest(unittest.TestCase):
         page = work_page("111", epub_href="https://evil.example/downloads/111/Example.epub")
 
         self.assertEqual(
-            ao3_client.find_epub_download_url(page, "111"),
+            ao3_client.find_download_url(page, "111"),
             "https://archiveofourown.org/downloads/111/111.epub",
         )
 
@@ -1220,7 +1231,7 @@ class FindEpubDownloadUrlTest(unittest.TestCase):
         page = work_page("999")
 
         self.assertEqual(
-            ao3_client.find_epub_download_url(page, "111"),
+            ao3_client.find_download_url(page, "111"),
             "https://archiveofourown.org/downloads/111/111.epub",
         )
 

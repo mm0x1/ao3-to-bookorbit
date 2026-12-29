@@ -4,16 +4,33 @@ Everything `download_fics.py` does, every option it takes, and what it does when
 something goes wrong.
 
 ```sh
-python3 download_fics.py --dry-run     # the plan; no requests to AO3, no credentials needed
+python3 download_fics.py --dry-run     # preview the plan without contacting AO3
 python3 download_fics.py               # the run; rerun the same command to resume
 ```
 
 It reads every `*.txt` file in `links/`, keeps the first link to each work, and
 asks BookOrbit which of those works are already on the server
-([below](#works-already-on-the-server)). Then, for each work it is to fetch: it
-fetches the AO3 work page, downloads the EPUB from the page's own Download link,
-calculates local Words and Gunning Fog from the file, writes the AO3 and Calibre
-metadata into the EPUB, and reads it back to confirm it will be read correctly.
+([below](#works-already-on-the-server)). For each new work, it reads the AO3
+work page, gets the book from its Download menu, calculates
+local Words and Gunning Fog, writes the metadata into the EPUB, and checks
+that the file reads back correctly. A dry run can query BookOrbit for ownership.
+
+## HTML downloads
+
+Run the usual command. The downloader prefers AO3's EPUB when offered. If the
+menu offers only HTML, it downloads that full export once and builds
+`downloaded/<work id>.epub` locally using Python. This also works for chapter
+updates. The request delay, retry policy and send command stay the same.
+
+The EPUB includes the preface, chapters, notes, table of contents, authors,
+summary, language when available, and first series and position. Remote images
+become links with their alt text. Scripts and custom styles are omitted.
+
+The converter checks the work link in the preface, the tag list, the ending
+and the chapter bodies against the work page's chapter count when available.
+An error page, mismatched work or incomplete export fails before it replaces
+a file. Look for `"stage": "convert"` in the failure log. Rerun the download
+to retry. A normal browser-saved work page is not an AO3 download.
 
 ## Options
 
