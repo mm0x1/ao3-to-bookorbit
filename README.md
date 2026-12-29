@@ -101,30 +101,32 @@ cp .env.example .env        # then fill it in: see docs/CONFIGURATION.md
 cp searches.example.toml searches.toml   # then list your AO3 searches: see docs/HARVESTING.md
 ```
 
-Then start at the front door, which checks the setup and offers each step:
+Open the terminal menu to check your setup and fill in the options for a run.
 
 ```sh
 python3 start_here.py
 ```
 
-```text
-ao3Archiver
-  Downloads Archive of Our Own works as EPUBs with their AO3 statistics baked in,
-  sends them to your library server, and backs that server up.
+Use the arrow keys and **Enter**, or press a step's number.
 
-Setup
-  [ok]  .env             /path/to/ao3-to-bookorbit/.env
-  [ok]  AO3 credentials  from /path/to/ao3-to-bookorbit/.env
-  [ok]  BookOrbit        http://myserver:8080/api/v1
-  [ok]  Server settings  myserver:/path/to/bookorbit/fanfiction
-  [ok]  searches.toml    2 search(es), 600 new works wanted
-  [ok]  links/           35 works in 1 file(s)
-  [--]  downloaded/      0 EPUB(s)
-```
+1. **Harvest links** shows the fandoms in [`searches.toml`](docs/HARVESTING.md#the-searches-file).
+   Press **Space** to toggle a search or **A** to select or clear all. Press
+   **Enter** on **New works per search** and type `5` to sample each one.
+2. **Download** lets you choose link files the same way. **Batch limit** is
+   the total across those files. Leave it blank for the whole queue.
+3. **Send** and **Back up** use your server settings and ask before starting.
+   Sending reads the entire `downloaded/` folder.
 
-The check is offline, so it is instant even when the server is down. From the
-menu it prints each step's exact command and offers to run it; each command
-asks before it changes anything. The same commands by hand:
+Press **P** to preview a harvest or download. It can check BookOrbit and makes
+no requests to AO3. Press **Enter** to return with your choices intact, then
+**R** to review the command and run it. **Esc** goes back and **Q** quits
+from the main menu. **Ctrl+U** clears a field while editing.
+
+Setup checks run offline. The forms share the links and EPUB folders and keep
+your choices until you quit. They leave `searches.toml` and `.env` alone.
+Use `python3 start_here.py --plain` for the numbered text menu.
+
+You can also run each step directly.
 
 ```sh
 python3 harvest_links.py      # searches.toml -> links/
@@ -190,6 +192,8 @@ ao3archiver/
   credentials.py            AO3 credentials from .env or the environment
   prompts.py                questions that never block an unattended run
   welcome.py                the front door behind start_here.py
+  terminal.py               keyboard navigation, checkboxes and text fields
+  batch_options.py          session settings and command arguments
   run_log.py                logging, progress and ETA, interrupts
   common.py                 shared paths, base error, small helpers
   backfill.py               the retired backfill workflow

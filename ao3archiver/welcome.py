@@ -1,7 +1,6 @@
 """The front door: what this project does, whether it is set up, and what to run.
 
-Deliberately a teacher rather than a wrapper. Every flow prints the exact
-command it would run before offering to run it, because the commands are what
+Every flow prints the command it would run, because the commands are what
 the guides in ``docs/`` document and what an unattended run needs. Each of the
 four scripts it offers shows its own plan and asks before it changes
 anything, so running one from here is as safe as running it by hand. Nothing
@@ -10,10 +9,15 @@ here is required: the scripts behave the same with or without this screen.
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import shlex
 import subprocess
+import sys
+from typing import Literal
 
 from ao3archiver import prompts
 from ao3archiver.bookorbit import BookOrbitError, load_bookorbit_config
@@ -60,6 +64,7 @@ class Flow:
     # The script offered to run from here. Each one prints its plan and asks
     # before it changes anything, so offering it is safe.
     offer: str | None = None
+    form: Literal["harvest", "download"] | None = None
 
 
 def server_check(
@@ -155,6 +160,7 @@ def flows() -> tuple[Flow, ...]:
             ),
             commands=("python3 harvest_links.py",),
             offer="python3 harvest_links.py",
+            form="harvest",
         ),
         Flow(
             "Download the works",
@@ -167,6 +173,7 @@ def flows() -> tuple[Flow, ...]:
             ),
             commands=("python3 download_fics.py", "nohup python3 download_fics.py &"),
             offer="python3 download_fics.py",
+            form="download",
         ),
         Flow(
             "Send them to the server",
@@ -201,17 +208,23 @@ def render(lines: Sequence[str], emit: Callable[[str], None]) -> None:
         emit(line)
 
 
+def setup_lines(checks: Sequence[Check]) -> tuple[str, ...]:
+    width = max(len(check.label) for check in checks)
+    return (
+        "Setup",
+        *(f"  [{MARKS[check.ok]}]  {check.label.ljust(width)}  {check.detail}" for check in checks),
+    )
+
+
 def screen(checks: Sequence[Check]) -> tuple[str, ...]:
     """The banner and the setup check, as printed lines."""
 
-    width = max(len(check.label) for check in checks)
     return (
         "",
         "ao3Archiver",
         *(f"  {line}" for line in SUMMARY),
         "",
-        "Setup",
-        *(f"  [{MARKS[check.ok]}]  {check.label.ljust(width)}  {check.detail}" for check in checks),
+        *setup_lines(checks),
     )
 
 
@@ -223,12 +236,19 @@ def describe(flow: Flow) -> tuple[str, ...]:
     return tuple(lines)
 
 
-def run_command(command: str, *, runner: Callable[[Sequence[str]], int] | None = None) -> int:
+def run_command(command: str | Sequence[str], *, runner: Callable[[Sequence[str]], int] | None = None) -> int:
     """Run a printed command from the repository root, exactly as it was shown."""
 
-    if runner is None:
-        return subprocess.call(command.split(), cwd=REPO_ROOT)
-    return runner(command.split())
+    argv = shlex.split(command) if isinstance(command, str) else list(command)
+    if runner is not None:
+        return runner(argv)
+    with subprocess.Popen(argv, cwd=REPO_ROOT) as job:
+        try:
+            return job.wait()
+        except KeyboardInterrupt:
+            # The terminal also signalled the job. Let its interrupt guard
+            # finish the current page or work before taking back the screen.
+            return job.wait()
 
 
 def main(
@@ -260,10 +280,62 @@ def main(
             run_command(flow.offer, runner=runner)
 
 
+def interactive() -> int:
+    """Run jobs outside the full-screen menu, retaining choices between previews."""
+
+    from ao3archiver.terminal import Launcher
+
+    launcher = Launcher()
+    available = flows()
+    while True:
+        choice = launcher.choose(available, setup_lines(setup_checks()))
+        if choice is None:
+            return 0
+        flow, options = choice
+        if flow.form is None:
+            render((flow.title, *flow.explanation), print)
+        if flow.offer:
+            command = [sys.executable, *shlex.split(flow.offer)[1:], *options]
+            print(f"\n$ {shlex.join(command)}\n", flush=True)
+            if "--dry-run" in options or prompts.confirm("Run this command now?", default=False):
+                result = run_command(command)
+                if result:
+                    print(f"Command exited with status {result}.")
+        try:
+            input("\nPress Enter to return. ")
+        except EOFError:
+            return 0
+
+
+def full_screen_available() -> bool:
+    if not prompts.at_a_terminal() or os.getenv("TERM") in (None, "", "dumb"):
+        return False
+    try:
+        import curses
+    except ImportError:
+        print("This Python has no curses support. Using the numbered menu.")
+        return False
+    # Standalone Python builds can omit the system terminal database from
+    # their search path. Respect an explicitly configured search path.
+    if Path("/usr/share/terminfo").is_dir():
+        os.environ.setdefault("TERMINFO_DIRS", "/usr/share/terminfo")
+    try:
+        curses.setupterm()
+    except curses.error as error:
+        print(f"Full-screen menu unavailable ({error}). Using the numbered menu.")
+        return False
+    return True
+
+
 def run() -> None:
     """Command-line entry point used by ``start_here.py``."""
 
     try:
+        parser = argparse.ArgumentParser(description="Choose an AO3 archiving task and its options.")
+        parser.add_argument("--plain", action="store_true", help="use the numbered text menu")
+        args = parser.parse_args()
+        if not args.plain and full_screen_available():
+            raise SystemExit(interactive())
         raise SystemExit(main())
     except KeyboardInterrupt:
         raise SystemExit(130) from None
