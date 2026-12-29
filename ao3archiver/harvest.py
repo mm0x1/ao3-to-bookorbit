@@ -148,7 +148,7 @@ def _listing_url(value: object, where: str) -> str:
     return url
 
 
-def parse_search(table: object, index: int) -> Search:
+def parse_search(table: object, index: int, *, works_override: int | None = None) -> Search:
     where = f"search {index}"
     if not isinstance(table, dict):
         raise HarvestError(f"{where} is not a [[search]] table")
@@ -166,6 +166,8 @@ def parse_search(table: object, index: int) -> Search:
     if "works" not in table:
         raise HarvestError(f"{where}: works is missing; say how many works you do not have yet to bring back")
     works = _positive_int(table["works"], where, "works")
+    if works_override is not None:
+        works = _positive_int(works_override, where, "--works")
     max_pages = (
         _positive_int(table["max_pages"], where, "max_pages")
         if "max_pages" in table
@@ -174,8 +176,10 @@ def parse_search(table: object, index: int) -> Search:
     return Search(name=name, url=_listing_url(table.get("url"), where), works=works, max_pages=max_pages, slug=slug)
 
 
-def load_searches(path: Path) -> tuple[Search, ...]:
-    """Read every ``[[search]]`` in ``path``; anything unclear stops the run, nothing is guessed."""
+def load_searches(
+    path: Path, *, only_searches: Sequence[str] = (), works: int | None = None,
+) -> tuple[Search, ...]:
+    """Validate the whole file, then keep the requested searches in file order."""
 
     if not path.is_file():
         raise HarvestError(
@@ -191,13 +195,19 @@ def load_searches(path: Path) -> tuple[Search, ...]:
     tables = document.get("search", [])
     if not isinstance(tables, list) or not tables:
         raise HarvestError(f"{path} lists no searches; add a [[search]] table for each (see {EXAMPLE_NAME})")
-    searches = tuple(parse_search(table, index) for index, table in enumerate(tables, start=1))
+    searches = tuple(parse_search(table, index, works_override=works) for index, table in enumerate(tables, start=1))
     slugs = Counter(search.slug for search in searches)
     clashing = sorted(slug for slug, count in slugs.items() if count > 1)
     if clashing:
         raise HarvestError(
             f"{path}: more than one search would write links/{clashing[0]}.txt; give each search its own name"
         )
+    if only_searches:
+        selected = set(only_searches)
+        missing = selected.difference(search.name for search in searches)
+        if missing:
+            raise HarvestError(f"Unknown search in {path}: {', '.join(sorted(missing))}")
+        return tuple(search for search in searches if search.name in selected)
     return searches
 
 
@@ -567,6 +577,8 @@ def run_harvest(
     links_dir: Path,
     output_dir: Path,
     *,
+    only_searches: Sequence[str] = (),
+    works: int | None = None,
     delay_seconds: float = DEFAULT_DELAY_SECONDS,
     dry_run: bool = False,
     confirm_start: Callable[[], bool] | None = None,
@@ -585,7 +597,7 @@ def run_harvest(
     BookOrbit that is configured but cannot be read stops the run there.
     """
 
-    searches = load_searches(searches_path)
+    searches = load_searches(searches_path, only_searches=only_searches, works=works)
     inventory = load_link_inventory(links_dir) if links_dir.is_dir() else None
     library = Library(
         linked=frozenset(target.work_id for target in inventory.targets) if inventory else frozenset(),
@@ -693,6 +705,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--searches", type=Path, default=DEFAULT_SEARCHES_PATH,
         help=f"the searches file (default: {DEFAULT_SEARCHES_PATH.name} in the repository)",
     )
+    parser.add_argument(
+        "--only-search", action="append", default=[], metavar="NAME",
+        help="harvest only this saved search by name (repeat to include more)",
+    )
+    parser.add_argument("--works", type=int, help="override the number of new works wanted per search for this run")
     parser.add_argument("--links", type=Path, default=DEFAULT_LINKS_DIR, help="directory the link files go in")
     parser.add_argument(
         "--output", type=Path, default=DEFAULT_OUTPUT_DIR,
@@ -721,6 +738,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.works is not None and args.works < 1:
+        parser.error("--works must be positive")
     if not math.isfinite(args.delay) or args.delay < MINIMUM_DELAY_SECONDS:
         parser.error(f"--delay must be at least {MINIMUM_DELAY_SECONDS:g} seconds")
 
@@ -736,6 +755,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.searches,
             args.links,
             args.output,
+            only_searches=args.only_search,
+            works=args.works,
             delay_seconds=args.delay,
             dry_run=args.dry_run,
             confirm_start=None if args.dry_run else confirm_start,

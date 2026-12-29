@@ -38,6 +38,7 @@ to retry. A normal browser-saved work page is not an AO3 download.
 | --- | --- |
 | `--dry-run` | Show the plan and estimated finish time; make no requests to AO3. |
 | `--limit N` | Process at most N works. Useful for a first run. |
+| `--only-file NAME` | Choose a filename inside `links/`, such as `star-wars.txt`. Repeat for more. Selected files are combined in filename order and duplicate works count once. |
 | `--delay SECONDS` | Seconds between AO3 requests (default 10, minimum 5). A new download costs two paced requests; an enrich-only pass, or a check for new chapters, one. |
 | `--links DIR` / `--output DIR` | Read links from, and save EPUBs to, somewhere other than `links/` and `downloaded/`. |
 | `--metadata-only` | Enrich EPUBs already on disk; download nothing. |

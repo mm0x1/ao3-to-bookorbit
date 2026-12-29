@@ -367,6 +367,23 @@ class DownloadHarness:
 
 
 class RunDownloadsTest(DownloadHarness, unittest.TestCase):
+    def test_select_link_files_before_deduplicating_work_ids(self):
+        write_links(self.links, *links_for("1", "2"), name="a.txt")
+        write_links(self.links, *links_for("2", "3"), name="my list.txt")
+        write_links(self.links, *links_for("3", "4"), name="other.txt")
+
+        summary = self.run_downloads(only_files=["my list.txt", "other.txt", "other.txt"], dry_run=True)
+
+        self.assertEqual(summary.planned, 3)
+        self.assertEqual(self.session.requests, [])
+
+    def test_missing_or_outside_files_stop_before_checking_the_server(self):
+        write_links(self.links, *links_for("1"))
+        write_links(self.root, *links_for("2"))
+        for missing in ("unknown.txt", "../all.txt"):
+            with self.assertRaises(download.ArchiverError):
+                self.run_downloads(only_files=["all.txt", missing], owned_loader=self.fail)
+
     def test_a_work_is_downloaded_enriched_and_ready_for_calibre(self):
         write_links(self.links, *links_for("111"))
         sign_in_replies(self.session)

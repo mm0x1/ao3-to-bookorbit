@@ -144,6 +144,15 @@ class LoadSearchesTest(unittest.TestCase):
             ("Star Wars", 30, 9, "star-wars.txt"),
         ])
 
+    def test_one_run_can_change_the_target_without_losing_explicit_page_limits(self):
+        self.load(f'[[search]]\nname = "DCU"\nurl = "{BASE}"\nworks = 400\n'
+                  f'[[search]]\nname = "Star Wars"\nurl = "{BASE}"\nworks = 30\nmax_pages = 9\n')
+        searches = harvest.load_searches(self.path, only_searches=["Star Wars", "DCU", "DCU"], works=3)
+        self.assertEqual([(s.name, s.works, s.max_pages) for s in searches], [("DCU", 3, 5), ("Star Wars", 3, 9)])
+        self.assertEqual(harvest.load_searches(self.path)[0].works, 400)
+        with self.assertRaises(HarvestError):
+            harvest.load_searches(self.path, works=0)
+
     def test_the_committed_example_is_a_valid_searches_file(self):
         example = Path(__file__).resolve().parent.parent / harvest.EXAMPLE_NAME
 
@@ -344,6 +353,23 @@ class HarvestHarness:
 
 
 class RunHarvestTest(HarvestHarness, unittest.TestCase):
+    def test_selected_search_still_skips_works_in_every_queue(self):
+        self.write_searches(("Other", BASE + "?other", 5), ("My picks", BASE, 5))
+        self.links.mkdir()
+        (self.links / "other.txt").write_text("https://archiveofourown.org/works/1\n", encoding="utf-8")
+        sign_in_replies(self.session)
+        self.serve(pages(["1", "2", "3"]))
+
+        summary = self.harvest(only_searches=["My picks"], works=1)
+
+        self.assertEqual([r.search.name for r in summary.results], ["My picks"])
+        self.assertEqual((self.links / "my-picks.txt").read_text(), "https://archiveofourown.org/works/2\n")
+
+    def test_missing_search_stops_before_checking_the_server(self):
+        self.write_searches(("Found", BASE, 5))
+        with self.assertRaisesRegex(HarvestError, "Missing"):
+            self.harvest(only_searches=["Found", "Missing"], owned_loader=self.fail)
+
     def test_a_manual_list_without_a_trailing_newline_keeps_the_first_new_work(self):
         self.links.mkdir()
         (self.links / "dcu.txt").write_text("https://archiveofourown.org/works/1", encoding="utf-8")

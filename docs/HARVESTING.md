@@ -49,15 +49,15 @@ problem. Nothing is guessed. `start_here.py` checks the file too.
 
 ## Sampling several fandoms
 
-For a balanced sample, set `works = 5` on each search. For a mix of popular and
+For a balanced sample, try `--works 5` for one run. For a mix of popular and
 recent fics, give the same fandom two searches with different names. Sort one
 by kudos and the other by date updated on AO3. Apply any language, completion,
 word count and relationship filters there before copying the URLs. Put the
 more specific search first so it gets first pick of matching works.
 
 ```sh
-python3 harvest_links.py --dry-run
-python3 harvest_links.py
+python3 harvest_links.py --works 5 --dry-run
+python3 harvest_links.py --works 5
 python3 download_fics.py --dry-run
 python3 download_fics.py --limit 3
 python3 send_to_server.py
@@ -67,6 +67,15 @@ Both dry runs can check BookOrbit. The download limit applies to the whole
 queue in filename order, so three downloads might all be from one fandom.
 Check a book in BookOrbit, then run `python3 download_fics.py` to finish the
 queue and send again. A second **harvest** asks for another batch.
+
+To work on just one fandom, select its saved name when harvesting and its
+filename when downloading. Repeat either selector to include several. The
+harvest still checks all the files in `links/` for duplicates.
+
+```sh
+python3 harvest_links.py --only-search "Star Wars" --works 5
+python3 download_fics.py --only-file star-wars.txt --limit 3
+```
 
 Use `--searches FILE` to switch between sets of searches. Use the same
 `--links DIR` on both commands to isolate a queue. Only files in that directory
@@ -134,6 +143,8 @@ previous run left off.
 | --- | --- |
 | `--dry-run` | Show the plan without any request to AO3. |
 | `--searches FILE` | Read a different searches file. |
+| `--only-search NAME` | Choose a saved search by exact name. Repeat for more. Searches run in file order. |
+| `--works N` | Set the target per selected search for this run. The default page budget scales with N. An explicit `max_pages` still applies. |
 | `--links DIR` / `--output DIR` | Use other folders than `links/` and `downloaded/`. |
 | `--delay SECONDS` | Seconds between AO3 requests (default 30, minimum 5). |
 | `--failure-log FILE` | The download's failure log, if you moved it. |

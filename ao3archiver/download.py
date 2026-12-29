@@ -133,13 +133,25 @@ class LinkInventory:
     invalid: tuple[str, ...]
 
 
-def load_link_inventory(directory: Path) -> LinkInventory:
-    """Read every ``*.txt`` link file once, keeping the first link to each work."""
+def link_files(directory: Path) -> list[Path]:
+    """The selectable link files, in download order."""
+
+    return sorted(path for path in Path(directory).glob("*.txt") if path.is_file())
+
+
+def load_link_inventory(directory: Path, *, only_files: Sequence[str] = ()) -> LinkInventory:
+    """Read the selected link files once, keeping the first link to each work."""
 
     seen: dict[str, WorkTarget] = {}
     invalid: list[str] = []
     lines = 0
-    files = sorted(Path(directory).glob("*.txt"))
+    files = link_files(directory)
+    if only_files:
+        selected = set(only_files)
+        missing = selected.difference(path.name for path in files)
+        if missing:
+            raise ArchiverError(f"Unknown link file in {directory}: {', '.join(sorted(missing))}")
+        files = [path for path in files if path.name in selected]
     for file_path in files:
         with file_path.open("r", encoding="utf-8", errors="replace") as stream:
             for line in stream:
@@ -620,6 +632,7 @@ def run_downloads(
     links_dir: Path,
     output_dir: Path,
     *,
+    only_files: Sequence[str] = (),
     delay_seconds: float = DEFAULT_DELAY_SECONDS,
     refresh: bool = False,
     metadata_only: bool = False,
@@ -647,7 +660,7 @@ def run_downloads(
     """
 
     LOGGER.info(f"reading link files from {links_dir}")
-    inventory = load_link_inventory(links_dir)
+    inventory = load_link_inventory(links_dir, only_files=only_files)
     if not inventory.targets:
         LOGGER.warning(f"no AO3 work links found in {links_dir}")
         return RunSummary(planned=0, outcomes={}, still_failed={})
@@ -814,6 +827,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Download AO3 works and bake AO3 and local metadata into each EPUB.",
     )
     parser.add_argument("--links", type=Path, default=DEFAULT_LINKS_DIR, help="directory of link .txt files")
+    parser.add_argument(
+        "--only-file", action="append", default=[], metavar="NAME",
+        help="read only this .txt filename inside the links directory (repeat to include more)",
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_DIR, help="directory for the EPUBs")
     parser.add_argument(
         "--delay",
@@ -886,6 +903,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_downloads(
             args.links,
             args.output,
+            only_files=args.only_file,
             delay_seconds=args.delay,
             refresh=args.refresh_metadata,
             metadata_only=args.metadata_only,
