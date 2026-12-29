@@ -632,6 +632,10 @@ def opf_prefixed_element_names(package_bytes: bytes) -> tuple[str, ...]:
 def validate_epub_file(epub_path: str | Path) -> None:
     """Raise if a file is not a minimally valid EPUB container."""
 
+    _validated_metadata(epub_path)
+
+
+def _validated_metadata(epub_path: str | Path) -> ET.Element:
     path = Path(epub_path)
     with zipfile.ZipFile(path, "r") as source:
         entries = source.infolist()
@@ -645,7 +649,7 @@ def validate_epub_file(epub_path: str | Path) -> None:
         container = ET.fromstring(source.read("META-INF/container.xml"))
         opf_path = _find_rootfile(container)
         package = ET.fromstring(source.read(opf_path))
-        _find_metadata_element(package)
+        return _find_metadata_element(package)
 
 
 def _rewrite_epub(epub_path: Path, replacements: dict[str, bytes]) -> None:
@@ -809,13 +813,22 @@ def _read_float_meta(metadata: ET.Element, name: str) -> float | None:
 def read_ao3_metadata(epub_path: str | Path) -> AO3Metadata:
     """Read metadata previously written by :func:`enrich_epub`."""
 
-    path = Path(epub_path)
-    with zipfile.ZipFile(path, "r") as source:
-        container = ET.fromstring(source.read("META-INF/container.xml"))
-        opf_path = _find_rootfile(container)
-        package = ET.fromstring(source.read(opf_path))
+    package = ET.fromstring(read_epub_package(epub_path)[1])
+    return _ao3_from_metadata(_find_metadata_element(package), Path(epub_path))
 
-    metadata_element = _find_metadata_element(package)
+
+def read_catalog_metadata(path: Path) -> tuple[AO3Metadata, tuple[str, ...]]:
+    """Validate the container and read the stats and subjects in one pass."""
+
+    element = _validated_metadata(path)
+    tags = tuple(dict.fromkeys(
+        " ".join(child.text.split()) for child in element.findall(_qname(DC_NS, "subject"))
+        if child.text and child.text.strip()
+    ))
+    return _ao3_from_metadata(element, path), tags
+
+
+def _ao3_from_metadata(metadata_element: ET.Element, path: Path) -> AO3Metadata:
     work_id = _get_meta_value(metadata_element, "ao3:work_id")
     work_url = _get_meta_value(metadata_element, "ao3:work_url")
     if work_id is None or work_url is None:

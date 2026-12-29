@@ -129,7 +129,8 @@ nothing personal ends up in the repository:
 
 | Path | Contents |
 | --- | --- |
-| `logs/` | One timestamped log per run of any command. |
+| `logs/` | Timestamped logs for pipeline runs. |
+| `library.sqlite3` | [Offline library snapshot](LIBRARY.md) created by `library.py index`, with optional queue IDs. |
 | `download-failures.jsonl` | Works that failed or are unavailable. Permanent entries (deleted, unrevealed) are skipped by later runs. |
 | `scan.json` | The backfill's map of library EPUBs to AO3 works. |
 | `ao3-cache.jsonl` | Fetched AO3 statistics. Append-only; the latest record per work wins. |
@@ -141,9 +142,8 @@ nothing personal ends up in the repository:
 | `epub-originals/` | The EPUBs as they were before `enrich-epubs`, when passed as `--epub-backup-dir`. |
 | `epub-originals-repair/` | The EPUBs as they were before `repair-epubs`, when passed as `--epub-backup-dir`. |
 
-That path is Linux/XDG-shaped and has no macOS or Windows fallback; every
-command that uses it takes `--cache-dir`, `--log-dir` or `--epub-backup-dir` to
-put it somewhere else.
+That path is Linux/XDG-shaped and has no macOS or Windows fallback. The offline
+library uses this fixed location so the CLI and MCP server read the same snapshot.
 
 `links/` and `downloaded/` live in the repository and are both gitignored, along
 with `.env`, `searches.toml` ([docs/HARVESTING.md](HARVESTING.md)) and `*.log`. So is `personal.ini`, which is no longer read, so that
@@ -151,7 +151,8 @@ an old one holding a password can never be committed by accident.
 
 ## Questions, and running unattended
 
-Every command that can change something asks first. Two rules hold everywhere:
+The pipeline asks before making changes. The optional `library.py index` command
+refreshes its own local snapshot immediately. Two rules hold everywhere:
 
 1. **A question is asked only before work starts**, never once per book.
 2. **Nobody is ever asked a question they cannot see.** What happens off a

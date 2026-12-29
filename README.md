@@ -21,6 +21,11 @@ days, so a failed work is recorded and skipped, an AO3-wide problem pauses the
 run instead of ending it, and rerunning the same command resumes from what is
 already on disk.
 
+**Search your library offline.** You or an AI assistant can find completed
+works, rank overlooked stories, spot duplicate IDs and compare a saved queue
+with a local EPUB backup. [The JSON CLI and optional read-only MCP server](docs/LIBRARY.md)
+make no requests to AO3 or BookOrbit.
+
 ## The pipeline
 
 | # | Step | Command | From → to | Runs |
@@ -150,6 +155,7 @@ create first.
 | [docs/DOWNLOADING.md](docs/DOWNLOADING.md) | `download_fics.py`: the plan, works you already own, unattended runs, and what happens when a work or AO3 fails |
 | [docs/SERVER.md](docs/SERVER.md) | `send_to_server.py` and `backup_server.py` |
 | [docs/BOOKORBIT.md](docs/BOOKORBIT.md) | BookOrbit's custom fields, folder watch, and the things its own docs do not cover |
+| [docs/LIBRARY.md](docs/LIBRARY.md) | Offline recommendations, catalog checks, queue previews and MCP setup |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every `.env` key, the SSH alias, and the files kept outside the repository |
 | [docs/BACKFILL.md](docs/BACKFILL.md) | The retired Calibre backfill, for a Calibre library that already holds AO3 EPUBs |
 
@@ -175,6 +181,7 @@ harvest_links.py            entry point: collect links to works you do not have 
 download_fics.py            entry point: download works
 send_to_server.py           entry point: send downloaded works to the server
 backup_server.py            entry point: back the server up to this PC
+library.py                  entry point: local EPUB catalog, JSON queries and optional MCP
 retired/
   calibre_backfill.py       entry point: the retired one-time Calibre backfill
 ao3archiver/
