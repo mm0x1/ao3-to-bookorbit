@@ -88,6 +88,7 @@ class AO3Metadata:
     hits: int | None = None
     local_words: int | None = None
     local_gfog: float | None = None
+    language: str | None = None
 
 
 class _AO3StatsParser(HTMLParser):
@@ -97,6 +98,7 @@ class _AO3StatsParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.stats: dict[str, str] = {}
         self.categories: list[str] = []
+        self.language: str | None = None
         self.rating: str | None = None
         self._depth = 0
         self._category_depth: int | None = None
@@ -111,6 +113,8 @@ class _AO3StatsParser(HTMLParser):
         self._depth += 1
         attributes = dict(attrs)
         classes = set((attributes.get("class") or "").split())
+        if tag == "dd" and "language" in classes:
+            self.language = attributes.get("lang")
         if tag.lower() == "dd" and "category" in classes and self._category_depth is None:
             self._category_depth = self._depth
         if (
@@ -276,14 +280,19 @@ def parse_ao3_metadata(html: str, work_url: str) -> AO3Metadata:
 
     values = parser.stats
     work_id = extract_work_id(work_url)
+    # AO3 uses class="status" for the date labelled Updated or Completed.
+    updated = values.get("updated")
+    if not updated and re.fullmatch(r"\d{4}-\d{2}-\d{2}", values.get("status", "")):
+        updated = values["status"]
     return AO3Metadata(
         work_id=work_id,
         work_url=canonical_work_url(work_id),
         category=", ".join(parser.categories) or None,
         rating=parser.rating,
         published=values.get("published"),
-        updated=values.get("updated"),
+        updated=updated,
         status=values.get("status"),
+        language=parser.language,
         words=_parse_count(values.get("words")),
         chapters=values.get("chapters"),
         comments=_count_or_omitted_zero(values, "comments"),
@@ -421,6 +430,21 @@ def _add_rating_subject(metadata: ET.Element, rating: str) -> None:
         metadata.append(subject)
     else:
         metadata.insert(last_subject + 1, subject)
+
+
+def _add_bookorbit_tags(metadata: ET.Element) -> None:
+    """BookOrbit imports subjects as genres. Its separate tags field accepts a JSON array."""
+
+    if any(child.get("name") == "bookorbit:tags" or child.get("property") == "bookorbit:tags"
+           for child in metadata):
+        return  # Preserve tags already curated in BookOrbit.
+    # AO3 adds Fanworks as a general genre before the work's own tags.
+    tags = dict.fromkeys(
+        item.text.strip() for item in metadata.findall(_qname(DC_NS, "subject"))
+        if item.text and item.text.strip() not in ("", "Fanworks")
+    )
+    if tags:
+        _set_meta_value(metadata, "bookorbit:tags", json.dumps(list(tags), ensure_ascii=False))
 
 
 def _set_ao3_identifier(metadata: ET.Element, work_url: str) -> None:
@@ -659,6 +683,7 @@ def enrich_epub(
     metadata: AO3Metadata,
     *,
     calibre_columns: Sequence[tuple[str, str, str, str]] | None = None,
+    bookorbit_tags: bool = False,
 ) -> None:
     """Add AO3 identifiers, statistics, and a visible comments block to an EPUB.
 
@@ -686,6 +711,8 @@ def enrich_epub(
             _set_meta_value(metadata_element, name, value)
     if metadata.rating is not None and not rating_subjects(metadata_element):
         _add_rating_subject(metadata_element, metadata.rating)
+    if bookorbit_tags:
+        _add_bookorbit_tags(metadata_element)
 
     _rewrite_epub(path, {opf_path: _serialize_package(package)})
 
@@ -801,6 +828,7 @@ def read_ao3_metadata(epub_path: str | Path) -> AO3Metadata:
         work_url=work_url,
         title=_read_dc_text(metadata_element, "title"),
         authors=_read_dc_authors(metadata_element),
+        language=_read_dc_text(metadata_element, "language"),
         category=_get_meta_value(metadata_element, "ao3:category"),
         published=_get_meta_value(metadata_element, "ao3:published"),
         updated=_get_meta_value(metadata_element, "ao3:updated"),

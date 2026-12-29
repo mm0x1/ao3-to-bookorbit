@@ -15,10 +15,13 @@ work as new, and the sync says so and exits cleanly.
 
 ## What the file carries and what it cannot
 
-BookOrbit's scanner reads titles, authors, tags and genres out of each file, so
-those arrive with the file itself — **including the AO3 rating**, which this
-project writes as a tag and BookOrbit shows as a Genre, filterable with nothing
-to configure.
+For both native EPUBs and converted HTML, the downloader writes the work's
+subjects as **Genres** (`dc:subject`) and mirrors them into **Tags**
+(`bookorbit:tags`) for [BookOrbit's metadata parser](https://github.com/bookorbit/bookorbit/blob/main/server/src/modules/metadata/lib/opf-parser.ts).
+That includes fandoms, relationships, characters, additional tags, warnings,
+category and rating. Each tag is a separate value, even if it contains a comma.
+The generic Fanworks genre stays out of Tags. Existing BookOrbit tag lists are
+preserved. Previously sent books are unchanged.
 
 Numbers are different. BookOrbit can sort and filter by a custom field, but its
 scanner never reads custom-field values out of a file, so kudos, hits and word
@@ -154,8 +157,8 @@ Three things worth knowing, all of them the reason this command exists:
 - **A scan never imports custom values, and never clears them.** Custom values
   live in their own table, which the scanner does not write, so a value set once
   survives every later scan — and no scan will ever fill one in for you.
-- **The rating rides along as a Genre.** It is the one AO3 value that needs none
-  of this, because it is a tag on the file.
+- **The rating travels with the file.** You can filter by the rating as a
+  Genre even without creating an AO3 Rating custom field.
 - **An EPUB whose OPF uses prefixed element names renders as an empty book** in
   BookOrbit's reader, even though Calibre opens it. That is what
   [`repair-epubs`](BACKFILL.md#repair-epubs) fixes, and it is worth running

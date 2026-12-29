@@ -24,6 +24,7 @@ from ao3archiver.metadata import (
 from ao3archiver.run_log import configure_logging, register_secret, RunInterrupted
 from tests.support import (
     CREDENTIALS,
+    create_epub,
     epub_bytes,
     epub_reply,
     front_page,
@@ -283,6 +284,18 @@ class SaveEpubTest(unittest.TestCase):
 
 
 class EnrichForCalibreTest(unittest.TestCase):
+    def test_native_subjects_and_added_rating_also_reach_bookorbit_tags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            epub = Path(directory) / "111.epub"
+            create_epub(epub, front_page(), subjects=["Fanworks", "A &amp; B", "Wait, What?"])
+            metadata = AO3Metadata("111", links_for("111")[0], rating="Mature")
+            download.enrich_for_calibre(epub, metadata)
+            with zipfile.ZipFile(epub) as archive:
+                package = ET.fromstring(archive.read("content.opf"))
+            tags = package.find(".//{*}meta[@name='bookorbit:tags']")
+            self.assertIsNotNone(tags)
+            self.assertEqual(json.loads(tags.get("content")), ["A & B", "Wait, What?", "Mature"])
+
     def test_every_column_including_local_words_and_gfog_is_baked_in(self):
         with tempfile.TemporaryDirectory() as directory:
             epub = Path(directory) / "111.epub"

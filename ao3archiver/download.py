@@ -465,7 +465,7 @@ def with_rating(metadata: AO3Metadata, epub_path: Path) -> AO3Metadata:
 def enrich_for_calibre(epub_path: Path, metadata: AO3Metadata) -> None:
     """Bake all metadata into the EPUB and prove it reads back the way Calibre will."""
 
-    enrich_epub(epub_path, metadata, calibre_columns=ALL_COLUMNS)
+    enrich_epub(epub_path, metadata, calibre_columns=ALL_COLUMNS, bookorbit_tags=True)
     validate_epub_file(epub_path)
     if metadata.rating is not None and metadata.rating not in epub_rating_subjects(epub_path):
         raise ValueError(f"{epub_path.name}: the rating tag {metadata.rating} was not written")
