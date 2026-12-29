@@ -47,6 +47,33 @@ Anything the harvest cannot use, such as a missing `works`, a misspelt key or a
 link to some other site, stops the run before any request with the exact
 problem. Nothing is guessed. `start_here.py` checks the file too.
 
+## Sampling several fandoms
+
+For a balanced sample, set `works = 5` on each search. For a mix of popular and
+recent fics, give the same fandom two searches with different names. Sort one
+by kudos and the other by date updated on AO3. Apply any language, completion,
+word count and relationship filters there before copying the URLs. Put the
+more specific search first so it gets first pick of matching works.
+
+```sh
+python3 harvest_links.py --dry-run
+python3 harvest_links.py
+python3 download_fics.py --dry-run
+python3 download_fics.py --limit 3
+python3 send_to_server.py
+```
+
+Both dry runs can check BookOrbit. The download limit applies to the whole
+queue in filename order, so three downloads might all be from one fandom.
+Check a book in BookOrbit, then run `python3 download_fics.py` to finish the
+queue and send again. A second **harvest** asks for another batch.
+
+Use `--searches FILE` to switch between sets of searches. Use the same
+`--links DIR` on both commands to isolate a queue. Only files in that directory
+count as already queued. Leave the output at `downloaded/` for the sender.
+After confirming a send, move finished batches out of `downloaded/` if you
+want later downloads to check the server's unfinished works for new chapters.
+
 ## What counts as already had
 
 A listed work is skipped, and does not count towards `works`, when it is:

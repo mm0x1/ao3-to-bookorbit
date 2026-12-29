@@ -389,9 +389,14 @@ def append_links(path: Path, work_ids: Sequence[str]) -> None:
     if not work_ids:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as stream:
+    with path.open("a+b") as stream:
+        # A hand-written list may end right after the last URL.
+        if stream.tell():
+            stream.seek(-1, os.SEEK_END)
+            if stream.read(1) != b"\n":
+                stream.write(b"\n")
         for work_id in work_ids:
-            stream.write(canonical_work_url(work_id) + "\n")
+            stream.write((canonical_work_url(work_id) + "\n").encode("utf-8"))
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -700,7 +705,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"seconds between AO3 requests (default: {DEFAULT_DELAY_SECONDS:g}, "
              f"minimum: {MINIMUM_DELAY_SECONDS:g})",
     )
-    parser.add_argument("--dry-run", action="store_true", help="show the plan without making requests")
+    parser.add_argument("--dry-run", action="store_true", help="show the plan without making AO3 requests (may query BookOrbit)")
     parser.add_argument(
         "--failure-log", type=Path, default=DEFAULT_FAILURE_LOG,
         help="download_fics.py's failure log, whose unavailable works are not harvested",

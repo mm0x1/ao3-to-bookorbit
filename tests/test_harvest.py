@@ -344,6 +344,18 @@ class HarvestHarness:
 
 
 class RunHarvestTest(HarvestHarness, unittest.TestCase):
+    def test_a_manual_list_without_a_trailing_newline_keeps_the_first_new_work(self):
+        self.links.mkdir()
+        (self.links / "dcu.txt").write_text("https://archiveofourown.org/works/1", encoding="utf-8")
+        self.write_searches(("DCU", BASE, 2))
+        sign_in_replies(self.session)
+        self.serve(pages(["1", "2", "3"]))
+
+        self.harvest()
+
+        inventory = download.load_link_inventory(self.links)
+        self.assertEqual([target.work_id for target in inventory.targets], ["1", "2", "3"])
+
     def test_new_works_are_written_where_download_fics_reads_them(self):
         self.write_searches(("DCU", BASE, 3))
         sign_in_replies(self.session)
