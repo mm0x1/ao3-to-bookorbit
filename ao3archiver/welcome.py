@@ -2,7 +2,7 @@
 
 Every flow prints the command it would run, because the commands are what
 the guides in ``docs/`` document and what an unattended run needs. Each of the
-four scripts it offers shows its own plan and asks before it changes
+scripts it offers shows its own plan and asks before it changes
 anything, so running one from here is as safe as running it by hand. Nothing
 here is required: the scripts behave the same with or without this screen.
 """
@@ -24,7 +24,15 @@ from ao3archiver.bookorbit import BookOrbitError, load_bookorbit_config
 from ao3archiver.common import ArchiverError, REPO_ROOT
 from ao3archiver.credentials import CredentialError, DEFAULT_DOTENV_PATH, load_ao3_credentials
 from ao3archiver.download import DEFAULT_LINKS_DIR, DEFAULT_OUTPUT_DIR, load_link_inventory
-from ao3archiver.harvest import DEFAULT_SEARCHES_PATH, EXAMPLE_NAME, HarvestError, load_searches
+from ao3archiver.fandoms import tag_of
+from ao3archiver.harvest import (
+    add_fandom,
+    blank_searches,
+    DEFAULT_SEARCHES_PATH,
+    EXAMPLE_NAME,
+    HarvestError,
+    load_searches,
+)
 from ao3archiver.server import ALL_KEYS, load_server_settings, missing_settings, ServerError
 
 SUMMARY = (
@@ -42,6 +50,7 @@ DOCS = (
     ("docs/BACKFILL.md", "the retired Calibre backfill"),
 )
 
+DEFAULT_TOTAL = 4000
 MARKS = {True: "ok", False: "--", None: "  "}
 
 
@@ -64,7 +73,9 @@ class Flow:
     # The script offered to run from here. Each one prints its plan and asks
     # before it changes anything, so offering it is safe.
     offer: str | None = None
-    form: Literal["harvest", "download"] | None = None
+    form: Literal["daily", "harvest", "download"] | None = None
+    # Asks its own questions here instead of running a script.
+    adds_fandoms: bool = False
 
 
 def server_check(
@@ -88,12 +99,20 @@ def searches_check(path: Path) -> Check:
     """Whether harvest_links.py has searches to run; links/ can also be filled by hand."""
 
     if not path.is_file():
-        return Check(path.name, None, f"none yet (copy {EXAMPLE_NAME} to harvest links)")
+        return Check(path.name, None, f"none yet (choose Add a fandom, or copy {EXAMPLE_NAME})")
     try:
         searches = load_searches(path)
+        blank = len(blank_searches(path))
     except (HarvestError, OSError) as error:
         return Check(path.name, False, str(error).splitlines()[0])
-    return Check(path.name, True, f"{len(searches)} search(es), {sum(s.works for s in searches)} new works wanted")
+    totals = [search.total for search in searches if search.total is not None]
+    batches = [search.works for search in searches if search.total is None]
+    parts = [
+        f"{len(totals)} fandom(s) kept at {sum(totals)} works in all" if totals else "",
+        f"{len(batches)} search(es), {sum(batches)} new works wanted" if batches else "",
+        f"{blank} left out with no url" if blank else "",
+    ]
+    return Check(path.name, True, "; ".join(part for part in parts if part))
 
 
 def setup_checks(
@@ -150,6 +169,25 @@ def flows() -> tuple[Flow, ...]:
     """The things this project does, in the order someone does them."""
 
     return (
+        Flow(
+            "Daily batch for my fandoms",
+            (
+                "Checks AO3's listings for new chapters, adds links until each fandom reaches its",
+                "total, downloads up to the daily limit with updates first, then offers to send",
+                "them to the server. Run it once a day; a fandom at its total gets no more works.",
+            ),
+            commands=("python3 daily_batch.py",),
+            offer="python3 daily_batch.py",
+            form="daily",
+        ),
+        Flow(
+            "Add a fandom",
+            (
+                "Asks for the AO3 page that lists the fandom's works and how many to keep, and",
+                "adds it to searches.toml. Paste one after another; a blank link finishes.",
+            ),
+            adds_fandoms=True,
+        ),
         Flow(
             "Harvest links from AO3",
             (
@@ -251,6 +289,37 @@ def run_command(command: str | Sequence[str], *, runner: Callable[[Sequence[str]
             return job.wait()
 
 
+def add_fandoms(
+    path: Path = DEFAULT_SEARCHES_PATH,
+    *,
+    emit: Callable[[str], None] = print,
+    input_fn: Callable[[str], str] = input,
+) -> int:
+    """Ask for fandoms until a blank link, and return how many were added."""
+
+    added = 0
+    while True:
+        try:
+            url = input_fn("\nLink to the fandom's works on AO3 (blank to finish): ").strip()
+            if not url:
+                return added
+            suggested = tag_of(url)
+            name = input_fn(f"Name [{suggested}]: " if suggested else "Name: ").strip() or suggested or ""
+            total = input_fn(f"Works to keep, counting what you have [{DEFAULT_TOTAL}]: ").strip()
+        except EOFError:
+            return added
+        if total and not total.isdecimal():
+            emit("Not added: works to keep must be a whole number.")
+            continue
+        try:
+            search = add_fandom(path, name, url, int(total or DEFAULT_TOTAL))
+        except HarvestError as error:
+            emit(f"Not added: {str(error).removeprefix('search 1: ')}")
+            continue
+        added += 1
+        emit(f"Added {search.name}: {search.total} works -> links/{search.link_file}")
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -274,6 +343,8 @@ def main(
         flow = available[chosen]
         render(describe(flow), emit)
         emit("")
+        if flow.adds_fandoms:
+            add_fandoms(emit=emit)
         if flow.offer is None:
             continue
         if prompts.confirm(f"Run `{flow.offer}` now?", default=False, assume_yes=assume_yes):
@@ -294,10 +365,14 @@ def interactive() -> int:
         flow, options = choice
         if flow.form is None:
             render((flow.title, *flow.explanation), print)
+        if flow.adds_fandoms:
+            add_fandoms()
+            continue
         if flow.offer:
             command = [sys.executable, *shlex.split(flow.offer)[1:], *options]
             print(f"\n$ {shlex.join(command)}\n", flush=True)
-            if "--dry-run" in options or prompts.confirm("Run this command now?", default=False):
+            # The daily batch asks once itself, after saying how long it can take.
+            if "--dry-run" in options or flow.form == "daily" or prompts.confirm("Run this command now?", default=False):
                 result = run_command(command)
                 if result:
                     print(f"Command exited with status {result}.")

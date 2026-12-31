@@ -19,6 +19,10 @@ class Keyboard(terminal.View):
         return next(self.keys)
 
 
+def flow_for(form):
+    return next(flow for flow in welcome.flows() if flow.form == form)
+
+
 class LauncherTest(unittest.TestCase):
     def test_edit_correct_toggle_preview_and_return_to_the_same_form(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -28,7 +32,7 @@ class LauncherTest(unittest.TestCase):
                 (links / name).touch()
             launcher = terminal.Launcher(Path(folder))
             keyboard = Keyboard(
-                "2", "\n", "0", "\n", "\x15", "3", "\n",
+                "4", "\n", "0", "\n", "\x15", "3", "\n",
                 terminal.curses.KEY_DOWN, " ", terminal.curses.KEY_END, " ", "p", "r", "q", "q",
             )
             flow, preview = launcher.menu(keyboard, welcome.flows(), ())
@@ -41,7 +45,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(preview, [*run, "--dry-run"])
 
     def test_preview_runs_once_and_declining_a_real_run_starts_nothing(self):
-        flow = welcome.flows()[0]
+        flow = flow_for("harvest")
         args = ["--only-search=Star Wars"]
         choices = [(flow, [*args, "--dry-run"]), (flow, args), None]
         checks = (welcome.Check("test", True, "ready"),)
@@ -55,6 +59,18 @@ class LauncherTest(unittest.TestCase):
             self.assertEqual(welcome.interactive(), 0)
         confirm.assert_called_once_with("Run this command now?", default=False)
         run.assert_called_once_with([sys.executable, "harvest_links.py", *args, "--dry-run"])
+
+    def test_the_daily_batch_asks_only_its_own_question(self):
+        checks = (welcome.Check("test", True, "ready"),)
+        with (
+            patch.object(welcome, "setup_checks", return_value=checks),
+            patch.object(terminal.Launcher, "choose", side_effect=[(flow_for("daily"), ["--limit=9"]), None]),
+            patch.object(welcome.prompts, "confirm", side_effect=AssertionError("asked twice")),
+            patch.object(welcome, "run_command", return_value=0) as run,
+            patch("builtins.print"), patch("builtins.input"),
+        ):
+            self.assertEqual(welcome.interactive(), 0)
+        run.assert_called_once_with([sys.executable, "daily_batch.py", "--limit=9"])
 
     def test_launch_waits_for_the_child_to_stop_cleanly_after_ctrl_c(self):
         command = ["python3", "download_fics.py", "--only-file=two $names.txt"]

@@ -66,6 +66,10 @@ the server whose listing shows more chapters come along as updates. Each
 search's links go to `links/<name>.txt`. [docs/HARVESTING.md](HARVESTING.md)
 has the details.
 
+To keep whole fandoms at a fixed size instead, and pick up new chapters, use
+`total` and run `python3 daily_batch.py` once a day. It does steps 1 to 3 with a
+daily limit ([how it works](HARVESTING.md#keeping-fandoms-at-a-total)).
+
 Link files from anywhere else, such as
 [ao3downloader](https://github.com/nianeyna/ao3downloader), still work: drop
 them into `links/`. Duplicate links across files are counted and collapsed.

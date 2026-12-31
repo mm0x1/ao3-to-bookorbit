@@ -1,27 +1,36 @@
 # Copy to searches.toml and fill in. The real searches.toml is ignored by Git.
+# "Add a fandom" in start_here.py writes a fandom's entry for you.
 #
-# One [[search]] per AO3 listing to harvest. Open AO3, filter and sort the way
-# you like (by hits, kudos, date...), and paste the page's address as url: a
-# tag's works, a filtered search, a collection, or someone's bookmarks.
+# One [[search]] per AO3 listing to harvest. Open AO3, filter the way you like,
+# and paste the page's address as url. An entry with url = "" is left out.
 #
-# works is how many works you do NOT have yet to bring back. A work counts as
-# had when it is on the server, in downloaded/, already in links/, or found by
-# an earlier search in this file, so the harvest keeps turning pages past the
-# ones you already own until it has found that many.
+# There are two kinds of search:
 #
-# max_pages (optional) stops a search after that many listing pages even if it
-# found fewer. Without it, a search reads at most 5 times the pages its works
-# would need: 100 works -> 25 pages.
+# total keeps a fandom at that many works. What you already have counts, so a
+#   rerun never goes past it; it only fills gaps and looks for new chapters.
+#   sort_by picks the most popular by each order in turn: hits, kudos, comments,
+#   bookmarks, updated or posted. The url must list works (a tag's works or a
+#   search). max_pages (optional, 10) is how many pages to read in one run.
+#
+# works adds that many works you do NOT have yet, every time you run it. Sort on
+#   AO3 before copying the url, which can also be a collection or bookmarks.
+#   max_pages (optional) stops the search early; without it, it reads at most 5
+#   times the pages its works would need: 100 works -> 25 pages.
 #
 # Each search's links go to links/<name>.txt, for download_fics.py.
 
-[[search]]
-name = "Example fandom"
-url = "https://archiveofourown.org/tags/Example%20Fandom/works?work_search%5Bsort_column%5D=hits"
-works = 100
+# How much one daily_batch.py run asks of AO3.
+[daily]
+limit = 200  # works to download or update
+delay = 20   # seconds between download requests
 
 [[search]]
-name = "Another fandom, deeper"
+name = "Example fandom"
+url = "https://archiveofourown.org/tags/Example%20Fandom/works"
+total = 4000
+sort_by = ["hits", "kudos", "comments"]
+
+[[search]]
+name = "Another fandom, one batch"
 url = "https://archiveofourown.org/tags/Another%20Fandom/works?work_search%5Bsort_column%5D=hits"
-works = 400
-max_pages = 200
+works = 100

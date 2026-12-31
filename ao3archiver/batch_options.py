@@ -32,9 +32,21 @@ class Form:
     selected: set[str] = field(default_factory=set)
     problem: str = ""
     cursor: int = 0
+    # The daily batch: a selection of searches, but the limits of a download.
+    daily: bool = False
+    settings: harvest.DailySettings = field(default_factory=harvest.DailySettings)
 
     @property
     def options(self) -> list[Option]:
+        if self.daily:
+            return [
+                Option("--limit", "Works today", "New works and updates, across all selected fandoms.",
+                       f"{self.settings.limit}"),
+                Option("--delay", "Delay in seconds", "Time between download requests to AO3.",
+                       f"{self.settings.delay:g}"),
+                Option("--searches", "Searches file", "Load another TOML file for this session.",
+                       harvest.DEFAULT_SEARCHES_PATH.name),
+            ]
         if self.harvesting:
             options = [
                 Option("--works", "New works per search", "Leave blank to use each saved target.", "Saved targets"),
@@ -73,7 +85,12 @@ class Form:
                     raise ValueError("Choose a TOML file or copy searches.example.toml to searches.toml.")
                 target = self.value("--works")
                 searches = harvest.load_searches(path, works=int(target) if target else None)
-                self.sources = {s.name: f"{s.works} new  /  {s.link_file}" for s in searches}
+                if self.daily:
+                    self.settings = harvest.load_daily(path)
+                self.sources = {
+                    s.name: (f"{s.works} new" if s.total is None else f"keep {s.total}") + f"  /  {s.link_file}"
+                    for s in searches
+                }
             else:
                 folder = self.root / (self.value("--links") or download.DEFAULT_LINKS_DIR.name)
                 self.sources = {path.name: "" for path in download.link_files(folder)}

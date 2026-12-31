@@ -38,7 +38,8 @@ Please run the whole suite before opening a pull request.
 - **One script per step.** Each pipeline step is an entry script at the root
   (`harvest_links.py`, `download_fics.py`, `send_to_server.py`,
   `backup_server.py`), a few lines
-  that call into `ao3archiver/`; `start_here.py` is the front door, and the
+  that call into `ao3archiver/`; `daily_batch.py` runs the first three in a row,
+  `start_here.py` is the front door, and the
   retired Calibre backfill lives in `retired/`. README.md has the full layout.
 - **Tests alongside the code.** One test module per package module, functional
   rather than mock-heavy: the fakes in `tests/support.py` stand in for AO3, for

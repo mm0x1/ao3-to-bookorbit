@@ -18,6 +18,55 @@ pages are mostly works you already own. Reading "the first 20 pages" would
 mostly bring back duplicates. Asking for 400 works instead keeps the harvest
 going past the pages you already own until it has found 400 you don't.
 
+## Keeping fandoms at a total
+
+For a library of whole fandoms, give each one a `total` and run one command a day:
+
+```toml
+[daily]
+limit = 200
+delay = 20
+
+[[search]]
+name = "Star Wars"
+url = "https://archiveofourown.org/tags/Star%20Wars%20-%20All%20Media%20Types/works"
+total = 4000
+sort_by = ["hits", "kudos", "comments"]
+```
+
+```sh
+python3 daily_batch.py --dry-run     # both plans; no requests to AO3
+python3 daily_batch.py               # harvest, download up to the limit, then send
+```
+
+In `start_here.py` these are **Daily batch for my fandoms** and **Add a
+fandom**, which writes the entry from a pasted link.
+
+- **The total includes what you have.** It counts the works in the fandom's link
+  file and every work on the server that carries the listing's own tag. At 4,000
+  no more are added, however often you run it. Nothing is ever removed, so a
+  fandom you already hold 4,500 of stays at 4,500.
+- **Related tags count once AO3 lists them.** A work on the server under another
+  spelling or a sub-tag is counted when a listing page shows it.
+- **A crossover counts in each of its fandoms** and is downloaded once.
+- **The list fills over several days.** Each run reads `max_pages` pages per
+  fandom (default 10), one of each `sort_by` order in turn, and the next run
+  carries on from there. No page is read again from the start.
+- **New chapters come from the listing.** Once a day, the harvest reads the
+  fandom by date updated, back to the last check. A page shows twenty works'
+  chapter counts for one request. A finished work that grows is found too. A long
+  gap is caught up at 50 pages a run.
+- **An unfinished copy no listing has shown yet** is checked once by the download.
+
+`links/fandoms.json` remembers the pages and chapter counts. If it is lost, the
+next harvest reads its listings from page 1 and chapters are checked from that
+day on. To stop keeping a fandom, remove its entry and its link file.
+
+`daily_batch.py` takes `--limit`, `--delay`, `--only-search NAME`,
+`--searches FILE`, `--dry-run` and `--yes`. The batch ends at the first step that
+fails. The send asks its own questions: answer yes to **Replace** to put new
+chapters on the server. Off a terminal the batch stops before sending.
+
 ## The searches file
 
 Copy `searches.example.toml` to `searches.toml`. Git ignores the real file.
@@ -40,10 +89,13 @@ max_pages = 100
 | --- | --- |
 | `name` | A short name. It names the link file, so `"Star Wars"` writes `links/star-wars.txt`, and no two searches may share one. |
 | `url` | The address of the AO3 page that lists the works. Filter and sort it on AO3, then copy it from the address bar. This can be a tag's works, a filtered search, a collection or a user's bookmarks. A single work's page is refused. |
-| `works` | How many works you do not have yet to bring back. |
-| `max_pages` | Optional. The search stops after this many listing pages, even if it has found fewer works. The default is 5 times the pages `works` would need: 400 works → 20 pages → at most 100. |
+| `works` | How many works you do not have yet to bring back, each run. With `total` it is optional, and limits one run. |
+| `total` | Keep the fandom at this many works, counting what you have ([above](#keeping-fandoms-at-a-total)). |
+| `sort_by` | With `total`: a list of `hits`, `kudos`, `comments`, `bookmarks`, `updated` or `posted`. Without it, the address's own order is used. |
+| `max_pages` | Optional. The search stops after this many listing pages, even if it has found fewer works. The default is 5 times the pages `works` would need: 400 works → 20 pages → at most 100. With `total` it is the pages to read per run, 10 by default. |
 
-Anything the harvest cannot use, such as a missing `works`, a misspelt key or a
+An entry with `url = ""` is left out of the run and named in the plan. Anything
+else the harvest cannot use, such as a missing `works`, a misspelt key or a
 link to some other site, stops the run before any request with the exact
 problem. Nothing is guessed. `start_here.py` checks the file too.
 
@@ -64,7 +116,7 @@ python3 send_to_server.py
 ```
 
 Both dry runs can check BookOrbit. The download limit applies to the whole
-queue in filename order, so three downloads might all be from one fandom.
+queue and takes one work from each link file in turn.
 Check a book in BookOrbit, then run `python3 download_fics.py` to finish the
 queue and send again. A second **harvest** asks for another batch.
 

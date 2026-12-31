@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from ao3archiver import download, harvest
+from ao3archiver import daily, download, harvest
 from ao3archiver.batch_options import Form
 
 
@@ -41,6 +41,22 @@ class FormTest(unittest.TestCase):
         self.assertEqual((args.works, args.delay), (3, 12.5))
         self.assertFalse(args.yes)
         self.assertEqual(harvest.load_searches(self.searches)[1].works, 20)
+
+    def test_the_daily_form_shows_the_files_limits_and_passes_only_what_was_changed(self):
+        self.searches.write_text(
+            "[daily]\nlimit = 75\n" + self.searches.read_text()
+            + '[[search]]\nname = "Kept"\nurl = "https://archiveofourown.org/works"\ntotal = 4000\n'
+        )
+        form = Form(self.root, {}, harvesting=True, daily=True)
+        form.refresh()
+
+        self.assertEqual([option.default for option in form.options], ["75", "20", "searches.toml"])
+        self.assertEqual(form.sources["Kept"], "keep 4000  /  kept.txt")
+        form.toggle("One")
+        form.edit("--limit", "9")
+        args = daily.build_parser().parse_args(form.arguments(preview=True))
+        self.assertEqual((args.limit, args.delay, args.dry_run), (9, None, True))
+        self.assertEqual(args.only_search, ["Star Wars", "Kept"])
 
     def test_custom_links_folder_is_shared_and_names_are_single_arguments(self):
         folder = self.root / "my queue"

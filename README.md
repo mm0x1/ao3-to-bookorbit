@@ -46,6 +46,10 @@ server; you empty `downloaded/` yourself.
   by hits and `harvest_links.py` reads past the pages you already own until it
   has found 400 that are not on the server, in `downloaded/` or in `links/`,
   across as many fandoms as `searches.toml` lists, each work counted once.
+- **A fandom can be kept at a total.** Give each one `total = 4000` and run
+  `daily_batch.py` once a day: it fills the fandoms a little at a time, never past
+  the total, and brings in new chapters
+  ([how](docs/HARVESTING.md#keeping-fandoms-at-a-total)).
 - **Identity is the AO3 work ID.** Before downloading, `download_fics.py` asks
   BookOrbit which works are already on the server. A work you own is downloaded
   again only when it is unfinished and AO3 has more chapters, or when you say so.
@@ -133,7 +137,9 @@ Open the terminal menu to check your setup and fill in the options for a run.
 python3 start_here.py
 ```
 
-Use the arrow keys and **Enter**, or press a step's number.
+Use the arrow keys and **Enter**, or press a step's number. To keep whole
+fandoms, choose **Add a fandom**, paste each AO3 link, then run **Daily batch for
+my fandoms** once a day. The steps can also be run one at a time.
 
 1. **Harvest links** shows the fandoms in [`searches.toml`](docs/HARVESTING.md#the-searches-file).
    Press **Space** to toggle a search or **A** to select or clear all. Press
@@ -149,12 +155,14 @@ no requests to AO3. Press **Enter** to return with your choices intact, then
 from the main menu. **Ctrl+U** clears a field while editing.
 
 Setup checks run offline. The forms share the links and EPUB folders and keep
-your choices until you quit. They leave `searches.toml` and `.env` alone.
+your choices until you quit. They leave `.env` alone, and only **Add a fandom**
+writes to `searches.toml`.
 Use `python3 start_here.py --plain` for the numbered text menu.
 
 You can also run each step directly.
 
 ```sh
+python3 daily_batch.py        # the next three in a row, with a daily limit
 python3 harvest_links.py      # searches.toml -> links/
 python3 download_fics.py      # links/ -> downloaded/
 python3 send_to_server.py     # downloaded/ -> the server, then BookOrbit's fields
@@ -198,6 +206,7 @@ and where it comes from.
 
 ```text
 start_here.py               entry point: the setup check and the menu
+daily_batch.py              entry point: harvest, a limited download, then the send
 harvest_links.py            entry point: collect links to works you do not have yet
 download_fics.py            entry point: download works
 send_to_server.py           entry point: send downloaded works to the server
@@ -209,6 +218,8 @@ ao3archiver/
   ao3_client.py             everything that talks to AO3: login, request policy,
                             page classification, work downloads, run lock, work queue
   harvest.py                the harvest: searches.toml, listing pages, what counts as new
+  fandoms.py                fandoms kept at a total: what counts, new chapters
+  daily.py                  the daily batch
   download.py               the download workflow
   html_export.py            AO3 HTML export to EPUB conversion
   send.py                   the send: placing each file, rsync, then BookOrbit's fields

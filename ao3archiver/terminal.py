@@ -22,6 +22,7 @@ class Launcher:
     def __init__(self, root: Path = REPO_ROOT):
         paths: dict[str, str] = {}
         self.forms = {
+            "daily": Form(root, paths, harvesting=True, daily=True),
             "harvest": Form(root, paths, harvesting=True),
             "download": Form(root, paths, harvesting=False),
         }
