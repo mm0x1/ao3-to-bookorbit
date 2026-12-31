@@ -964,6 +964,10 @@ def _login_once(
     LOGGER.info(f"login step 2/2: HTTP {status} at {destination}")
     if _is_cloudflare_challenge(login_response):
         raise AuthenticationFailure(f"Cloudflare challenged the AO3 login (HTTP {status})")
+    if status == 429:
+        # Served at the login form's own address, so check it before the page is
+        # read as a rejected password, which would stop the run instead of pausing it.
+        raise AuthenticationFailure("AO3 rate-limited the login (HTTP 429)")
     if status in (401, 403):
         raise AuthenticationFailure(
             f"AO3 refused the login with HTTP {status}; this is usually a rejected "

@@ -1162,6 +1162,16 @@ class LoginDiagnosticsTest(unittest.TestCase):
 
         self.assert_login_fails_with(session, "returned the login form again")
 
+    def test_a_rate_limited_login_is_not_mistaken_for_a_rejected_password(self):
+        limited = FakeResponse(429, "Retry later", url="https://archiveofourown.org/users/login")
+        session = FakeSession([self.token()], [limited])
+
+        with self.assertRaises(ao3_client.AuthenticationFailure) as raised:
+            self.login(session)
+
+        self.assertNotIsInstance(raised.exception, ao3_client.CredentialsRejected, "that would stop the run")
+        self.assertIn("rate-limited", str(raised.exception))
+
     def test_a_200_with_no_session_evidence_reports_the_destination(self):
         session = FakeSession(
             [self.token()],

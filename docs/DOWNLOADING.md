@@ -130,7 +130,8 @@ run unattended:
   15, 30, then 60 minutes, signs in again, and carries on. AO3's `Retry-After`
   is always honoured, and a passing AO3 error (HTTP 5xx, including Cloudflare's
   525) is simply retried.
-- **Rejected credentials stop the run**, since retrying them cannot succeed.
+- **Rejected credentials stop the run**, since retrying them cannot succeed. A
+  login that AO3 rate-limits is not a rejection: it pauses like any other limit.
 - **Only one AO3 run can use the account at a time.** `download_fics.py` refuses to
   start while a backfill fetch, a harvest or another download is running. It
   cannot see ao3downloader, which signs in to the same account, so it warns when
