@@ -414,17 +414,19 @@ def in_turns(planned: Sequence[PlannedWork]) -> list[PlannedWork]:
     """Known updates first, then one work from each link file in turn.
 
     A daily limit would otherwise spend weeks on the first fandom, and never
-    reach a new chapter queued behind it.
+    reach a new chapter queued behind it. Checks of copies already owned take
+    turns of their own, so every fandom also gets new works every day.
     """
 
-    turns: Counter[str] = Counter()
+    turns: Counter[tuple[str, Action]] = Counter()
     keyed: list[tuple[int, PlannedWork]] = []
     for item in planned:
         if item.known_update:
             keyed.append((0, item))
         else:
-            turns[item.target.source] += 1
-            keyed.append((turns[item.target.source], item))
+            queue = (item.target.source, item.action)
+            turns[queue] += 1
+            keyed.append((turns[queue], item))
     return [item for _, item in sorted(keyed, key=lambda pair: pair[0])]
 
 

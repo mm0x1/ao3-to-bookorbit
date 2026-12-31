@@ -289,11 +289,18 @@ class NewChaptersTest(FandomHarness, unittest.TestCase):
 
 
 class InTurnsTest(unittest.TestCase):
-    def test_updates_come_first_and_then_the_fandoms_take_turns(self):
-        def item(work_id, source, **options):
-            target = download.WorkTarget(work_id, "", source)
-            return download.PlannedWork(target, None, options.pop("action", "download"), **options)
+    def item(self, work_id, source, **options):
+        target = download.WorkTarget(work_id, "", source)
+        return download.PlannedWork(target, None, options.pop("action", "download"), **options)
 
+    def test_checking_copies_already_owned_does_not_use_up_a_fandoms_new_works(self):
+        checks = [self.item(str(number), "a.txt", action="update") for number in range(1, 4)]
+        planned = [*checks, self.item("4", "a.txt"), self.item("5", "a.txt"), self.item("6", "b.txt")]
+
+        self.assertEqual([p.target.work_id for p in download.in_turns(planned)], ["1", "4", "6", "2", "5", "3"])
+
+    def test_updates_come_first_and_then_the_fandoms_take_turns(self):
+        item = self.item
         planned = [
             item("1", "a.txt"), item("2", "a.txt"), item("3", "a.txt"), item("4", "b.txt"),
             item("5", "b.txt", action="update", known_update=True), item("6", "c.txt"),
