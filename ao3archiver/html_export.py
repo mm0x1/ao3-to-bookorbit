@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html import escape
 from html.parser import HTMLParser
 import io
 import re
@@ -96,6 +97,12 @@ def _text(node: ET.Element) -> str:
     return " ".join("".join(node.itertext()).split())
 
 
+def _inner_html(node: ET.Element) -> str:
+    return escape(node.text or "", quote=False) + "".join(
+        ET.tostring(child, encoding="unicode", method="html") for child in node
+    )
+
+
 def _sections(content: bytes, work: AO3Metadata) -> tuple[ET.Element, ET.Element, ET.Element]:
     parser = _ExportParser()
     parser.feed(content.decode("utf-8-sig"))
@@ -142,8 +149,9 @@ def _metadata(package: ET.Element, preface: ET.Element, work: AO3Metadata) -> st
     _tags_and_series(meta, preface)
     rows = preface.findall("./div[@class='meta']/*")
     for label, value in zip(rows, rows[1:]):
-        if label.tag == "p" and _text(label) == "Summary:" and value.tag == "blockquote":
-            ET.SubElement(meta, "dc:description").text = _text(value)
+        if label.tag == "p" and _text(label) == "Summary" and value.tag == "blockquote":
+            # AO3 puts the summary's HTML in its own EPUBs, so paragraphs and escapes survive.
+            ET.SubElement(meta, "dc:description").text = _inner_html(value).strip()
             break
     return title
 

@@ -29,8 +29,8 @@ Posted originally on the <a href="https://archiveofourown.org/">Archive</a> at
 <dt>Series:</dt><dd>Part 2 of <a href="/series/42">Nightfall</a></dd>
 <dt>Collections:</dt><dd><a href="/collections/Fest">Festival</a></dd></dl>
 <h1>Light &amp; Dark</h1><div class="byline">by <a>Pen</a>, <a>Quill</a></div>
-<p>Summary:</p><blockquote class="userstuff"><p>One <em>last</em> chance.</p></blockquote>
-<p>Notes:</p><a href="#endnotes">End notes</a></div></div>
+<p>Summary</p><blockquote class="userstuff"><p>One <em>last</em> chance.</p><p>or<br>two &lt;3</p></blockquote>
+<p>Notes</p><a href="#endnotes">End notes</a></div></div>
 <div id="chapters" class="userstuff">
 <div class="meta group"><h2 class="heading">Chapter 1: Déjà vu</h2></div>
 <div class="userstuff"><p>Please log in, she said.<br>Été&nbsp;&amp; ice.</p></div>
@@ -73,7 +73,10 @@ class HtmlExportTest(DownloadHarness, unittest.TestCase):
             data = ET.fromstring(package).find("{*}metadata")
             self.assertEqual(data.findtext("{*}title"), "Light & Dark")
             self.assertEqual(data.findtext("{*}language"), "fr")
-            self.assertIn("chance.", data.findtext("{*}description"))
+            # AO3's own EPUBs carry the summary's HTML, and the statistics are added as HTML.
+            self.assertTrue(data.findtext("{*}description").startswith(
+                "<p>One <em>last</em> chance.</p><p>or<br>two &lt;3</p>\n\n<p><strong>AO3 statistics"
+            ))
             self.assertEqual(data.find("*[@name='calibre:series']").get("content"), "Nightfall")
             self.assertEqual(data.find("*[@name='calibre:series_index']").get("content"), "2")
             tags = ["Mature", "Major Character Death", "F/F", "A", "B", "Jo & Sam", "Jo", "Wait, What?"]
