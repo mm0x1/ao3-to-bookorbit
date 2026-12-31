@@ -37,7 +37,7 @@ to retry. A normal browser-saved work page is not an AO3 download.
 | Option | Effect |
 | --- | --- |
 | `--dry-run` | Show the plan and estimated finish time; make no requests to AO3. |
-| `--limit N` | Process at most N works. Useful for a first run. |
+| `--limit N` | Process at most N works: known updates first, then one from each link file in turn. |
 | `--only-file NAME` | Choose a filename inside `links/`, such as `star-wars.txt`. Repeat for more. Selected files are combined in filename order and duplicate works count once. |
 | `--delay SECONDS` | Seconds between AO3 requests (default 10, minimum 5). A new download costs two paced requests; an enrich-only pass, or a check for new chapters, one. |
 | `--links DIR` / `--output DIR` | Read links from, and save EPUBs to, somewhere other than `links/` and `downloaded/`. |
@@ -102,6 +102,11 @@ would otherwise download:
 | not at all | Downloaded. |
 | unfinished (`3/?`, `3/10` in its AO3 Chapters field) | One question: *check AO3 for new chapters?* Default **yes**. Each check is one request, and the EPUB is downloaded only if AO3 now has more chapters than your copy; otherwise the work is counted as `unchanged` and nothing is written. |
 | finished (`12/12`), or with no chapter count at all | One question: *download them again anyway?* Default **no**. |
+
+Works in a [fandom kept at a total](HARVESTING.md#keeping-fandoms-at-a-total) skip
+both questions. The harvest has already read their chapter counts from AO3's
+listing, so those with new chapters are downloaded first and the rest are left
+alone. A copy still in `downloaded/` is updated the same way.
 
 Only the works in the links given to this run are checked; nothing else on the
 server is. To download particular works again, put their links in a file of

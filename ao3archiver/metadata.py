@@ -219,6 +219,13 @@ def chapter_progress(text: str | None) -> tuple[int, int | None] | None:
     return written, planned
 
 
+def chapters_grew(before: str | None, after: str | None) -> bool:
+    """Whether a chapter count went up. A count that cannot be read never says so."""
+
+    old, new = chapter_progress(before), chapter_progress(after)
+    return old is not None and new is not None and new[0] > old[0]
+
+
 def is_in_progress(text: str | None) -> bool | None:
     """Whether a work is unfinished by its chapter count; None when the count cannot be read."""
 

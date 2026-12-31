@@ -16,16 +16,20 @@ fandom the library already covers cannot be read to its last page.
 
 Links are appended to ``links/<search>.txt`` page by page, so an interrupted
 harvest keeps what it found, and a rerun skips it.
+
+A search with a ``total`` is a fandom kept at that many works rather than a batch
+to add; :mod:`ao3archiver.fandoms` harvests those.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Callable, Sequence, Set
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
+import json
 import logging
 import math
 import os
@@ -67,6 +71,7 @@ from ao3archiver.download import (
     OwnedLoader,
     running_harvesters,
 )
+from ao3archiver.fandoms import CHECK_PAGES, FandomHarvest, FandomStore, FILL_PAGES, held_works, SORT_COLUMNS
 from ao3archiver.metadata import canonical_work_url, is_in_progress
 from ao3archiver import prompts
 from ao3archiver.run_log import (
@@ -90,7 +95,8 @@ WORKS_PER_PAGE = 20
 # is mostly works the library already has, and paging on is AO3's cost for
 # little return.
 PAGE_LIMIT_FACTOR = 5
-SEARCH_KEYS = frozenset({"name", "url", "works", "max_pages"})
+SEARCH_KEYS = frozenset({"name", "url", "works", "max_pages", "total", "sort_by"})
+DAILY_KEYS = frozenset({"limit", "delay"})
 SINGLE_WORK_PATH = re.compile(r"/works/\d+(/|$)")
 WORK_CLASS = re.compile(r"^work-(\d+)$")
 EPUB_NAME = re.compile(r"^(\d+)\.epub$")
@@ -112,6 +118,9 @@ class Search:
     works: int
     max_pages: int
     slug: str
+    # Hold at most this many works, counting what the library already has.
+    total: int | None = None
+    sort_by: tuple[str, ...] = ()
 
     @property
     def link_file(self) -> str:
@@ -148,6 +157,12 @@ def _listing_url(value: object, where: str) -> str:
     return url
 
 
+def _sort_orders(value: object, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value or any(sort not in SORT_COLUMNS for sort in value):
+        raise HarvestError(f"{where}: sort_by must be a list of {', '.join(SORT_COLUMNS)}")
+    return tuple(dict.fromkeys(value))
+
+
 def parse_search(table: object, index: int, *, works_override: int | None = None) -> Search:
     where = f"search {index}"
     if not isinstance(table, dict):
@@ -163,24 +178,33 @@ def parse_search(table: object, index: int, *, works_override: int | None = None
     slug = slugify(name)
     if not slug:
         raise HarvestError(f"{where}: the name needs at least one letter or digit, for its link file's name")
-    if "works" not in table:
-        raise HarvestError(f"{where}: works is missing; say how many works you do not have yet to bring back")
-    works = _positive_int(table["works"], where, "works")
+    total = _positive_int(table["total"], where, "total") if "total" in table else None
+    if "works" not in table and total is None:
+        raise HarvestError(
+            f"{where}: works is missing; say how many works you do not have yet to bring back, "
+            "or give a total to keep the fandom at"
+        )
+    works = _positive_int(table.get("works", total), where, "works")
     if works_override is not None:
         works = _positive_int(works_override, where, "--works")
     max_pages = (
         _positive_int(table["max_pages"], where, "max_pages")
         if "max_pages" in table
-        else default_page_limit(works)
+        else default_page_limit(works) if total is None else FILL_PAGES
     )
-    return Search(name=name, url=_listing_url(table.get("url"), where), works=works, max_pages=max_pages, slug=slug)
+    url = _listing_url(table.get("url"), where)
+    if total is None and "sort_by" in table:
+        raise HarvestError(f"{where}: sort_by goes with total; for works, sort the listing on AO3 and copy its url")
+    if total is not None and not urllib.parse.urlsplit(url).path.rstrip("/").endswith(("/works", "/works/search")):
+        # Bookmarks sort by other keys, so new chapters could not be looked up there.
+        raise HarvestError(f"{where}: total needs a page that lists works, such as a tag's works, not {url}")
+    return Search(
+        name=name, url=url, works=works, max_pages=max_pages, slug=slug, total=total,
+        sort_by=_sort_orders(table["sort_by"], where) if "sort_by" in table else (),
+    )
 
 
-def load_searches(
-    path: Path, *, only_searches: Sequence[str] = (), works: int | None = None,
-) -> tuple[Search, ...]:
-    """Validate the whole file, then keep the requested searches in file order."""
-
+def _read_searches_file(path: Path) -> dict[str, object]:
     if not path.is_file():
         raise HarvestError(
             f"No {path} yet. Copy {EXAMPLE_NAME} to {path.name} and list the AO3 searches to harvest."
@@ -189,13 +213,62 @@ def load_searches(
         document = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as error:
         raise HarvestError(f"{path} is not valid TOML: {error}") from error
-    unknown = sorted(set(document) - {"search"})
+    unknown = sorted(set(document) - {"search", "daily"})
     if unknown:
-        raise HarvestError(f"{path}: unknown setting(s) {', '.join(unknown)}; only [[search]] tables belong here")
-    tables = document.get("search", [])
+        raise HarvestError(
+            f"{path}: unknown setting(s) {', '.join(unknown)}; only [[search]] tables and [daily] belong here"
+        )
+    return document
+
+
+@dataclass(frozen=True)
+class DailySettings:
+    """How much one ``daily_batch.py`` run asks of AO3."""
+
+    limit: int = 200
+    delay: float = 20.0
+
+
+def load_daily(path: Path) -> DailySettings:
+    """The searches file's optional [daily] table."""
+
+    table = _read_searches_file(path).get("daily", {})
+    if not isinstance(table, dict) or set(table) - DAILY_KEYS:
+        raise HarvestError(f"{path}: [daily] takes only {' and '.join(sorted(DAILY_KEYS))}")
+    delay = table.get("delay", DailySettings.delay)
+    if isinstance(delay, bool) or not isinstance(delay, (int, float)) or not (
+        MINIMUM_DELAY_SECONDS <= delay < math.inf
+    ):
+        raise HarvestError(f"{path}: [daily] delay must be at least {MINIMUM_DELAY_SECONDS:g} seconds")
+    limit = _positive_int(table.get("limit", DailySettings.limit), f"{path}: [daily]", "limit")
+    return DailySettings(limit, float(delay))
+
+
+def _is_blank(table: object) -> bool:
+    return isinstance(table, dict) and isinstance(table.get("url"), str) and not table["url"].strip()
+
+
+def blank_searches(path: Path) -> tuple[str, ...]:
+    """Searches still waiting for their address: left out of every run, and always named."""
+
+    tables = _read_searches_file(path).get("search", [])
+    return tuple(str(table.get("name", "?")) for table in tables if _is_blank(table)) if isinstance(tables, list) else ()
+
+
+def load_searches(
+    path: Path, *, only_searches: Sequence[str] = (), works: int | None = None,
+) -> tuple[Search, ...]:
+    """Validate the whole file, then keep the requested searches in file order."""
+
+    tables = _read_searches_file(path).get("search", [])
     if not isinstance(tables, list) or not tables:
         raise HarvestError(f"{path} lists no searches; add a [[search]] table for each (see {EXAMPLE_NAME})")
-    searches = tuple(parse_search(table, index, works_override=works) for index, table in enumerate(tables, start=1))
+    searches = tuple(
+        parse_search(table, index, works_override=works)
+        for index, table in enumerate(tables, start=1) if not _is_blank(table)
+    )
+    if not searches:
+        raise HarvestError(f"{path}: no search has a url yet; paste in the address of each AO3 listing")
     slugs = Counter(search.slug for search in searches)
     clashing = sorted(slug for slug, count in slugs.items() if count > 1)
     if clashing:
@@ -211,6 +284,29 @@ def load_searches(
     return searches
 
 
+def add_fandom(path: Path, name: str, url: str, total: int) -> Search:
+    """Append a fandom to the searches file, leaving everything already in it as written."""
+
+    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
+    sorts = ["hits", "kudos", "comments"]
+    search = parse_search({"name": name, "url": url, "total": total, "sort_by": sorts}, 1)
+    if existing.strip():
+        tables = _read_searches_file(path).get("search", [])
+        taken = {slugify(str(table.get("name", ""))) for table in tables} if isinstance(tables, list) else set()
+        if search.slug in taken:
+            raise HarvestError(f"{path.name} already has a search named {search.name!r}")
+        existing = existing.rstrip("\n") + "\n\n"
+    # A JSON string or list of strings is written the same way in TOML.
+    block = "[[search]]\n" + "".join(
+        f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
+        for key, value in (("name", search.name), ("url", search.url), ("total", total), ("sort_by", sorts))
+    )
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    temporary.write_text(existing + block, encoding="utf-8")
+    os.replace(temporary, path)
+    return search
+
+
 # --- listing pages -------------------------------------------------------------
 
 
@@ -221,6 +317,8 @@ class Blurb:
     work_id: str
     # "3/10", "1/1", "5/?": what the listing says, before it is trusted.
     chapters: str | None
+    # The day AO3 last saw a chapter posted.
+    updated: date | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -248,6 +346,8 @@ class _ListingParser(HTMLParser):
         self._li_depth = 0
         self._chapters: list[str] | None = None
         self._chapters_text: str | None = None
+        self._date: list[str] | None = None
+        self._updated: date | None = None
         self._pagination_tag: str | None = None
         self._pagination_depth = 0
         self._pagination_seen = False
@@ -270,10 +370,13 @@ class _ListingParser(HTMLParser):
                 work_ids = [match.group(1) for match in map(WORK_CLASS.match, classes) if match]
                 if work_ids:
                     self._work_id, self._li_depth, self._chapters_text = work_ids[0], 1, None
+                    self._updated = None
             elif self._in_pagination and "next" in classes:
                 self._in_next = True
         elif tag == "dd" and self._work_id is not None and "chapters" in classes:
             self._chapters = []
+        elif tag == "p" and self._work_id is not None and "datetime" in classes and self._updated is None:
+            self._date = []
         elif tag == "a" and self._in_next and self.next_href is None:
             self.next_href = dict(attrs).get("href")
 
@@ -281,10 +384,16 @@ class _ListingParser(HTMLParser):
         if tag == "dd" and self._chapters is not None:
             self._chapters_text = "".join(self._chapters).strip() or None
             self._chapters = None
+        elif tag == "p" and self._date is not None:
+            try:
+                self._updated = datetime.strptime("".join(self._date).strip(), "%d %b %Y").date()
+            except ValueError:
+                pass  # The check for new chapters says when a whole page has no dates.
+            self._date = None
         elif tag == "li" and self._work_id is not None:
             self._li_depth -= 1
             if self._li_depth == 0:
-                self.blurbs.append(Blurb(self._work_id, self._chapters_text))
+                self.blurbs.append(Blurb(self._work_id, self._chapters_text, self._updated))
                 self._work_id = None
         elif tag == "li" and self._in_next:
             self._in_next = False
@@ -297,6 +406,8 @@ class _ListingParser(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._chapters is not None:
             self._chapters.append(data)
+        if self._date is not None:
+            self._date.append(data)
 
 
 def parse_listing(html: str, page_url: str) -> ListingPage:
@@ -387,6 +498,8 @@ class SearchResult:
     skipped: Counter[str] = field(default_factory=Counter)
     stopped: str = ""
     error: str | None = None
+    # Works counting towards a fandom's total.
+    held: int = 0
 
     @property
     def short(self) -> bool:
@@ -502,17 +615,59 @@ def _owned_row(owned: OwnedLibrary | None) -> tuple[str, object]:
     return ("on the server", f"{len(owned.works) + len(owned.ambiguous)} works")
 
 
-def estimate_pages(searches: Sequence[Search]) -> tuple[int, int]:
+@dataclass(frozen=True)
+class FandomPlan:
+    """Where a fandom with a total stands before a run."""
+
+    held: int
+    wanted: int
+    # The day the last check for new chapters covered, when another is due.
+    check_since: date | None
+
+
+def linked_by(search: Search, links_dir: Path) -> list[str]:
+    if not (links_dir / search.link_file).is_file():
+        return []
+    return [target.work_id for target in load_link_inventory(links_dir, only_files=[search.link_file]).targets]
+
+
+def plan_fandom(search: Search, store: FandomStore, library: Library, links_dir: Path, today: date) -> FandomPlan:
+    state = store.state(search.link_file, search.url)
+    held = len(held_works(search, state, linked_by(search, links_dir), library))
+    due = state.checked is not None and state.checked < today
+    return FandomPlan(
+        held, max(0, min(search.works, (search.total or 0) - held)), state.checked if due else None
+    )
+
+
+def estimate_pages(searches: Sequence[Search], fandoms: Mapping[str, FandomPlan] | None = None) -> tuple[int, int]:
     """The fewest pages the run can take (every work new) and the most (every limit reached)."""
 
-    fewest = sum(min(search.max_pages, math.ceil(search.works / WORKS_PER_PAGE)) for search in searches)
-    return fewest, sum(search.max_pages for search in searches)
+    fewest = most = 0
+    for search in searches:
+        plan = (fandoms or {}).get(search.name)
+        wanted = search.works if plan is None else plan.wanted
+        fewest += min(search.max_pages, math.ceil(wanted / WORKS_PER_PAGE))
+        most += search.max_pages if wanted else 0
+        if plan is not None and plan.check_since is not None:
+            fewest += 1
+            most += CHECK_PAGES
+    return fewest, most
+
+
+def _plan_line(search: Search, plan: FandomPlan | None) -> str:
+    if plan is None:
+        return f"{search.works} new works, at most {search.max_pages} pages"
+    check = f"new chapters since {plan.check_since}" if plan.check_since else "no check for new chapters due"
+    more = f"up to {plan.wanted} more, at most {search.max_pages} pages this run" if plan.wanted else "full"
+    return f"{plan.held} of {search.total} works, {more}; {check}"
 
 
 def show_plan(
     searches: Sequence[Search],
     library: Library,
     *,
+    fandoms: Mapping[str, FandomPlan],
     searches_path: Path,
     links_dir: Path,
     delay_seconds: float,
@@ -521,7 +676,9 @@ def show_plan(
     suffix = " (dry run)" if dry_run else ""
     log_banner(LOGGER, "AO3 link harvest" + suffix, [
         ("searches", f"{len(searches)} from {searches_path}"),
-        ("new works wanted", sum(search.works for search in searches)),
+        ("new works wanted", sum(
+            fandoms[search.name].wanted if search.name in fandoms else search.works for search in searches
+        )),
         ("already in links/", len(library.linked)),
         ("already in downloaded/", len(library.downloaded)),
         ("unavailable on AO3", len(library.unavailable)),
@@ -530,10 +687,10 @@ def show_plan(
     width = max(len(search.name) for search in searches)
     for search in searches:
         LOGGER.info(
-            f"  {search.name.ljust(width)}  {search.works} new works, at most {search.max_pages} pages "
+            f"  {search.name.ljust(width)}  {_plan_line(search, fandoms.get(search.name))} "
             f"-> {links_dir.name}/{search.link_file}"
         )
-    fewest, most = estimate_pages(searches)
+    fewest, most = estimate_pages(searches, fandoms)
     now = datetime.now().astimezone()
     log_banner(LOGGER, "Plan" + suffix, [
         ("listing pages", f"{fewest} to {most}, one request each"),
@@ -555,7 +712,10 @@ def report(results: Sequence[SearchResult], links_dir: Path) -> None:
     lines: list[tuple[str, object]] = []
     for result in results:
         detail = (
-            f"{len(result.new)}/{result.search.works} new"
+            (
+                f"{len(result.new)}/{result.search.works} new" if result.search.total is None
+                else f"{result.held} of {result.search.total} works, {len(result.new)} new"
+            )
             + (f", {len(result.updates)} with new chapters" if result.updates else "")
             + f", {result.pages} page{'s' if result.pages != 1 else ''}; "
             + (f"failed: {result.error}" if result.error else result.stopped or "stopped partway")
@@ -563,7 +723,7 @@ def report(results: Sequence[SearchResult], links_dir: Path) -> None:
         lines.append((result.search.name.ljust(width), detail))
     log_banner(LOGGER, "Harvest finished", lines)
     for result in results:
-        if result.error is None and result.short and "limit" in result.stopped:
+        if result.error is None and result.search.total is None and result.short and "limit" in result.stopped:
             LOGGER.warning(
                 f"{result.search.name}: found {len(result.new)} of {result.search.works} new works within "
                 f"{result.search.max_pages} pages; raise its max_pages in the searches file to look further"
@@ -589,6 +749,7 @@ def run_harvest(
     lock_path: Path = ACCOUNT_LOCK_PATH,
     credentials_loader: Callable[[], AO3Credentials] = load_run_credentials,
     client_factory: ClientFactory = _default_client,
+    today_fn: Callable[[], date] = date.today,
 ) -> HarvestSummary:
     """Plan the harvest, then read each search's listing until it has enough new works.
 
@@ -607,10 +768,18 @@ def run_harvest(
     )
     if owned_loader is not None:
         library = Library(library.linked, library.downloaded, library.unavailable, owned_loader())
+    today = today_fn()
+    store = FandomStore(links_dir)
     show_plan(
         searches, library,
+        fandoms={
+            search.name: plan_fandom(search, store, library, links_dir, today)
+            for search in searches if search.total is not None
+        },
         searches_path=searches_path, links_dir=links_dir, delay_seconds=delay_seconds, dry_run=dry_run,
     )
+    if blank := blank_searches(searches_path):
+        LOGGER.warning(f"left out, no url yet: {', '.join(blank)}")
     if library.owned is None:
         LOGGER.warning(
             "BookOrbit is not configured: works already on the server cannot be ruled out, "
@@ -633,6 +802,8 @@ def run_harvest(
 
     results: list[SearchResult] = []
     with account_lock(lock_path):
+        # Read again under the lock: another run may have finished while the plan waited for an answer.
+        store = FandomStore(links_dir)
         credentials = credentials_loader()
         LOGGER.info(f"using credentials from {credentials.source}")
         client = client_factory(credentials, delay_seconds, sleep_fn)
@@ -658,15 +829,25 @@ def run_harvest(
         try:
             client.recover_session(cooldown)
             for search in searches:
-                LOGGER.info(f"{search.name}: looking for {search.works} new works in {search.url}")
+                if search.total is None:
+                    LOGGER.info(f"{search.name}: looking for {search.works} new works in {search.url}")
+                else:
+                    LOGGER.info(f"{search.name}: keeping {search.total} works from {search.url}")
                 link_path = links_dir / search.link_file
                 result = SearchResult(search)
                 results.append(result)
+                write: Callable[[Sequence[str]], None] = lambda ids, path=link_path: append_links(path, ids)
                 try:
-                    harvest_search(
-                        search, fetch_page, library, taken,
-                        lambda ids, path=link_path: append_links(path, ids), into=result,
-                    )
+                    if search.total is None:
+                        harvest_search(search, fetch_page, library, taken, write, into=result)
+                    else:
+                        FandomHarvest(
+                            search, store.state(search.link_file, search.url), library,
+                            linked_by(search, links_dir), result,
+                            read_page=lambda url: parse_listing(fetch_page(url), url),
+                            write=write, save=store.save, today=today,
+                        ).run()
+                        taken.update(result.new)
                 except SYSTEMIC_FETCH_ERRORS as error:
                     # It outlasted a cool-down and a fresh session: every later
                     # search would hit it too, so the run stops here.

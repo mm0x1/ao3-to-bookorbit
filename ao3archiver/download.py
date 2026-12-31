@@ -59,11 +59,13 @@ from ao3archiver.bookorbit import (
 from ao3archiver.calibre_library import ALL_COLUMNS, running_programs
 from ao3archiver.common import ArchiverError, REPO_ROOT, STATE_DIR
 from ao3archiver.credentials import AO3Credentials, load_run_credentials
+from ao3archiver.fandoms import FandomStore
 from ao3archiver.html_export import html_to_epub
 from ao3archiver.metadata import (
     AO3Metadata,
     canonical_work_url,
     chapter_progress,
+    chapters_grew,
     enrich_epub,
     epub_rating_subjects,
     has_ao3_metadata,
@@ -261,6 +263,8 @@ class PlannedWork:
     action: Action
     # For an update: the chapter count of the copy on the server ("3/?").
     owned_chapters: str | None = None
+    # AO3's own listing already showed more chapters, so this is no speculative check.
+    known_update: bool = False
 
 
 @dataclass(frozen=True)
@@ -294,6 +298,14 @@ def is_complete(epub_path: Path) -> bool:
     )
 
 
+# The chapter count AO3 last showed for a work in a fandom's link file, else None.
+ListedChapters = Callable[[WorkTarget], str | None]
+
+
+def _nothing_listed(_target: WorkTarget) -> None:
+    return None
+
+
 def plan_work(
     inventory: LinkInventory,
     output_dir: Path,
@@ -302,6 +314,7 @@ def plan_work(
     refresh: bool = False,
     metadata_only: bool = False,
     limit: int | None = None,
+    listed: ListedChapters = _nothing_listed,
 ) -> tuple[tuple[PlannedWork, ...], PlanCounts]:
     """Decide, before any request, exactly which works this run touches."""
 
@@ -320,6 +333,12 @@ def plan_work(
             planned.append(PlannedWork(target, epub_path, "download"))
             continue
         if not refresh and is_complete(epub_path):
+            current = None if metadata_only else listed(target)
+            if current is not None:
+                saved = read_ao3_metadata(epub_path).chapters
+                if chapters_grew(saved, current):
+                    planned.append(PlannedWork(target, epub_path, "update", saved, known_update=True))
+                    continue
             complete += 1
             continue
         planned.append(PlannedWork(target, epub_path, "enrich"))
@@ -339,9 +358,14 @@ class OwnedSplit:
     # Held and finished, or held with no chapter count: re-downloaded only on request.
     complete: tuple[PlannedWork, ...] = ()
     unknown: tuple[PlannedWork, ...] = ()
+    # In a fandom whose listing a harvest reads: known to have new chapters, or known not to.
+    grown: tuple[PlannedWork, ...] = ()
+    current: tuple[PlannedWork, ...] = ()
 
 
-def split_owned(planned: Sequence[PlannedWork], owned: OwnedLibrary | None) -> OwnedSplit:
+def split_owned(
+    planned: Sequence[PlannedWork], owned: OwnedLibrary | None, *, listed: ListedChapters = _nothing_listed,
+) -> OwnedSplit:
     """Sort the downloads by what the server holds, after the ``downloaded/`` check.
 
     A file already in ``downloaded/`` is waiting to be sent, so it was settled
@@ -355,6 +379,8 @@ def split_owned(planned: Sequence[PlannedWork], owned: OwnedLibrary | None) -> O
     in_progress: list[PlannedWork] = []
     complete: list[PlannedWork] = []
     unknown: list[PlannedWork] = []
+    grown: list[PlannedWork] = []
+    current: list[PlannedWork] = []
     for item in planned:
         if item.action == "download" and item.target.work_id in owned.ambiguous:
             # Owned twice over: which copy's chapter count counts is unclear, so
@@ -370,11 +396,36 @@ def split_owned(planned: Sequence[PlannedWork], owned: OwnedLibrary | None) -> O
         unfinished = is_in_progress(work.chapters)
         if unfinished is None:
             unknown.append(item)
+        elif (on_ao3 := listed(item.target)) is not None:
+            if chapters_grew(work.chapters, on_ao3):
+                grown.append(replace(item, action="update", owned_chapters=work.chapters, known_update=True))
+            else:
+                current.append(item)
         elif unfinished:
             in_progress.append(replace(item, action="update", owned_chapters=work.chapters))
         else:
             complete.append(item)
-    return OwnedSplit(tuple(kept), tuple(in_progress), tuple(complete), tuple(unknown))
+    return OwnedSplit(
+        tuple(kept), tuple(in_progress), tuple(complete), tuple(unknown), tuple(grown), tuple(current)
+    )
+
+
+def in_turns(planned: Sequence[PlannedWork]) -> list[PlannedWork]:
+    """Known updates first, then one work from each link file in turn.
+
+    A daily limit would otherwise spend weeks on the first fandom, and never
+    reach a new chapter queued behind it.
+    """
+
+    turns: Counter[str] = Counter()
+    keyed: list[tuple[int, PlannedWork]] = []
+    for item in planned:
+        if item.known_update:
+            keyed.append((0, item))
+        else:
+            turns[item.target.source] += 1
+            keyed.append((turns[item.target.source], item))
+    return [item for _, item in sorted(keyed, key=lambda pair: pair[0])]
 
 
 def has_new_chapters(owned: str | None, current: str | None) -> bool:
@@ -511,8 +562,11 @@ class WorkProcessor:
         client: AO3DownloadClient,
         failure_log: FailureLog,
         planned: Sequence[PlannedWork],
+        *,
+        record_chapters: Callable[[WorkTarget, str | None], None] = lambda _target, _chapters: None,
     ) -> None:
         self.client = client
+        self.record_chapters = record_chapters
         self.failure_log = failure_log
         self.planned = {item.target.work_id: item for item in planned}
         self.stage = "page"
@@ -530,6 +584,8 @@ class WorkProcessor:
             return WorkOutcome("unavailable", reason)
 
         metadata = metadata_from_page(page, work_id)
+        if item.action == "update":
+            self.record_chapters(item.target, metadata.chapters)
         if item.action == "update" and not has_new_chapters(item.owned_chapters, metadata.chapters):
             return WorkOutcome("unchanged", f"still {metadata.chapters} chapters on AO3")
         if item.action in ("download", "update"):
@@ -617,6 +673,8 @@ def _owned_rows(split: OwnedSplit, owned: OwnedLibrary | None) -> list[tuple[str
         ("on the server, unfinished", len(split.in_progress)),
         ("on the server, complete", len(split.complete)),
         ("on the server, no chapter count", len(split.unknown)),
+        ("fandoms: new chapters on AO3", len(split.grown)),
+        ("fandoms: up to date", len(split.current)),
     ]
 
 
@@ -667,6 +725,11 @@ def run_downloads(
 
     failure_log = FailureLog(failure_log_path)
     unavailable = frozenset() if retry_unavailable else failure_log.permanently_unavailable()
+    fandoms = FandomStore(links_dir)
+
+    def listed(target: WorkTarget) -> str | None:
+        return fandoms.chapters(target.source, target.work_id)
+
     LOGGER.info(f"checking existing files in {output_dir}")
     candidates, counts = plan_work(
         inventory,
@@ -674,13 +737,14 @@ def run_downloads(
         skip_work_ids=unavailable,
         refresh=refresh,
         metadata_only=metadata_only,
+        listed=listed,
     )
     owned = None
     if owned_loader is not None and any(item.action == "download" for item in candidates):
         # Before any AO3 request: a BookOrbit that cannot be read stops the run here.
         LOGGER.info("asking BookOrbit what is already on the server")
         owned = owned_loader()
-    split = split_owned(candidates, owned)
+    split = split_owned(candidates, owned, listed=listed)
 
     entries: list[tuple[str, object]] = [
         ("link files", inventory.files),
@@ -713,7 +777,7 @@ def run_downloads(
             return default
         return ask(question, default)
 
-    chosen = {item.target.work_id: item for item in split.kept}
+    chosen = {item.target.work_id: item for item in (*split.kept, *split.grown)}
     if split.in_progress and answer(
         f"{len(split.in_progress)} of these works are unfinished on the server. "
         "Check AO3 for new chapters (one request each)?",
@@ -727,7 +791,7 @@ def run_downloads(
         False,
     ):
         chosen.update((item.target.work_id, item) for item in finished)
-    planned = [chosen[target.work_id] for target in inventory.targets if target.work_id in chosen]
+    planned = in_turns([chosen[target.work_id] for target in inventory.targets if target.work_id in chosen])
     if limit is not None:
         planned = planned[:limit]
 
@@ -735,7 +799,8 @@ def run_downloads(
     seconds = estimate_seconds(planned, delay_seconds)
     log_banner(LOGGER, "Plan" + (" (dry run)" if dry_run else ""), [
         ("to download", actions["download"]),
-        ("to check for new chapters", actions["update"]),
+        ("with new chapters, first", sum(item.known_update for item in planned)),
+        ("to check for new chapters", sum(item.action == "update" and not item.known_update for item in planned)),
         ("to enrich only", actions["enrich"]),
         ("output folder", output_dir),
         ("delay", f"{delay_seconds:g}s between requests"),
@@ -775,7 +840,12 @@ def run_downloads(
         progress = ProgressTracker(
             LOGGER, len(planned), unit="work", summary_every=PROGRESS_SUMMARY_EVERY
         )
-        processor = WorkProcessor(client, failure_log, planned)
+        # Read again under the lock: a harvest may have finished while the plan waited for an answer.
+        fandoms = FandomStore(links_dir)
+        processor = WorkProcessor(
+            client, failure_log, planned,
+            record_chapters=lambda target, chapters: fandoms.record(target.source, target.work_id, chapters),
+        )
         try:
             client.recover_session(cooldown)
             still_failed = run_work_queue(

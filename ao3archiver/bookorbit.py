@@ -32,7 +32,13 @@ import requests
 
 from ao3archiver.common import ArchiverError, REPO_ROOT
 from ao3archiver.credentials import load_dotenv_values
-from ao3archiver.metadata import canonical_rating, epub_rating_subjects, read_ao3_metadata, WORK_ID_PATTERN
+from ao3archiver.metadata import (
+    canonical_rating,
+    epub_rating_subjects,
+    is_in_progress,
+    read_ao3_metadata,
+    WORK_ID_PATTERN,
+)
 from ao3archiver import prompts
 from ao3archiver.run_log import redact_secrets, register_secret
 
@@ -512,6 +518,10 @@ class OwnedWork:
     # AO3 Chapters as the user's copy states it ("3/?", "12/12"), if filled.
     chapters: str | None
     row: Mapping[str, object]
+
+    @property
+    def in_progress(self) -> bool:
+        return bool(is_in_progress(self.chapters))
 
 
 @dataclass(frozen=True)

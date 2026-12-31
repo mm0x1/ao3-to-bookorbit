@@ -448,7 +448,9 @@ def close_run_logs() -> None:
         handler.close()
 
 
-def work_blurb(work_id: str, chapters: str = "1/1", *, summary_link: str | None = None) -> str:
+def work_blurb(
+    work_id: str, chapters: str = "1/1", *, summary_link: str | None = None, updated: str = "09 Jun 2025",
+) -> str:
     """One work as an AO3 listing shows it, nested tag lists and all."""
 
     if "/" in chapters and not chapters.startswith("1/"):
@@ -468,7 +470,7 @@ def work_blurb(work_id: str, chapters: str = "1/1", *, summary_link: str | None 
 <li><a class="help symbol question modal" href="/help/symbols_key"><span class="rating-general-audience rating" title="General Audiences"><span class="text">General Audiences</span></span></a></li>
 <li><a class="help symbol question modal" href="/help/symbols_key"><span class="complete-no iswip" title="Work in Progress"><span class="text">Work in Progress</span></span></a></li>
 </ul>
-    <p class="datetime">09 Jun 2025</p>
+    <p class="datetime">{updated}</p>
   </div>
   <ul class="tags commas">
     <li class='warnings'><strong><a class="tag" href="/tags/No%20Archive%20Warnings%20Apply/works">No Archive Warnings Apply</a></strong></li><li class='freeforms'><a class="tag" href="/tags/Fluff/works">Fluff</a></li>

@@ -186,6 +186,36 @@ class LoadSearchesTest(unittest.TestCase):
         self.assert_refused(f'[[search]]\nname = "x"\nurl = "{BASE}"\nworks = 0\n', "above 0")
         self.assert_refused(f'[[search]]\nname = "x"\nurl = "{BASE}"\nworks = true\n', "above 0")
 
+    def test_a_fandom_is_kept_at_a_total(self):
+        (search,) = self.load(f'[[search]]\nname = "x"\nurl = "{BASE}"\ntotal = 4000\nsort_by = ["hits", "kudos"]\n')
+
+        self.assertEqual((search.total, search.works, search.sort_by), (4000, 4000, ("hits", "kudos")))
+        self.assertEqual(search.max_pages, harvest.FILL_PAGES)
+
+    def test_a_total_that_could_not_work_is_refused(self):
+        start = f'[[search]]\nname = "x"\nurl = "{BASE}"\n'
+        self.assert_refused(start + 'total = 5\nsort_by = ["fame"]\n', "sort_by must be a list of hits")
+        self.assert_refused(start + 'works = 5\nsort_by = ["hits"]\n', "goes with total")
+        self.assert_refused('[[search]]\nname = "x"\nurl = "https://archiveofourown.org/users/a/bookmarks"\n'
+                            "total = 5\n", "lists works")
+
+    def test_a_search_with_no_url_yet_is_left_out_and_named(self):
+        blank = '[[search]]\nname = "Later"\nurl = ""\nworks = 5\n'
+        searches = self.load(blank + f'[[search]]\nname = "Now"\nurl = "{BASE}"\nworks = 5\n')
+
+        self.assertEqual([s.name for s in searches], ["Now"])
+        self.assertEqual(harvest.blank_searches(self.path), ("Later",))
+        self.assert_refused(blank, "no search has a url yet")
+
+    def test_the_daily_limits_have_defaults_and_a_floor(self):
+        search = f'[[search]]\nname = "x"\nurl = "{BASE}"\nworks = 5\n'
+        self.load(search)
+        self.assertEqual(harvest.load_daily(self.path), harvest.DailySettings(200, 20.0))
+        for table in ("delay = 1", "limit = 0", "limits = 5"):
+            self.path.write_text(f"[daily]\n{table}\n{search}")
+            with self.assertRaisesRegex(HarvestError, "daily"):
+                harvest.load_daily(self.path)
+
     def test_a_misspelt_key_is_named_rather_than_ignored(self):
         self.assert_refused(f'[[search]]\nname = "x"\nurl = "{BASE}"\nworks = 5\nmax_page = 3\n', "max_page")
 
